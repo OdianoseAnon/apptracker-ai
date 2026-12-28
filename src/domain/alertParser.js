@@ -74,6 +74,24 @@ function boardLabelOf(boardKey) {
   return boardKey === '' ? '' : presetBoardLabel(boardKey);
 }
 
+/**
+ * The board a posting link belongs to, read from its host. It goes through the
+ * same `ALERT_BOARDS` table `detectAlertBoard` uses for the sender, so the label
+ * a page ingestion fills in and the board tint in the page always agree.
+ * @param {unknown} url a posting link
+ * @returns {string} the preset board label of the link, or "" when its host is no known board
+ */
+export function detectBoardFromUrl(url) {
+  if (typeof url !== 'string' || url.trim() === '') return '';
+  let hostname = '';
+  try {
+    hostname = new URL(url.trim()).hostname;
+  } catch {
+    return '';
+  }
+  return boardLabelOf(boardOfHostname(hostname));
+}
+
 /** Query parameters that only exist to attribute a click. */
 const TRACKING_PARAMS = new Set([
   'trk', 'trkinfo', 'refid', 'ref', 'trackingid', 'lipi', 'lici', 'midtoken', 'midsig', 'ebp',

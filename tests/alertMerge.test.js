@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   StoreError,
+  applyJobPageFacts,
   coerceData,
   createJob,
   emptyData,
@@ -228,6 +229,7 @@ test('an alert item with no usable URL or unusable values is coerced, not truste
   assert.equal(run.inserted, 1);
   assert.equal(run.skipped, 2);
   const [job] = data.jobs;
+
   assert.equal(job.title, 'acme.example', 'no title falls back to the host-derived company');
   assert.equal(job.minYearsExp, null);
   assert.equal(job.isContract, false);
@@ -236,6 +238,83 @@ test('an alert item with no usable URL or unusable values is coerced, not truste
   assert.equal(job.sponsorshipStatus, 'unknown');
   assert.equal(job.sponsorEvidence, '');
   assert.equal(job.source, 'email_alert');
+});
+
+test('applyJobPageFacts fills only the fields the alert left empty and keeps what the alert said', () => {
+  const data = emptyData();
+  mergeAlerts(data, {
+    items: [
+      {
+        url: 'https://www.linkedin.com/jobs/view/3928123456/', title: 'Data Analyst', company: 'Acme Corp',
+        sourceBoard: '', salaryText: '', sponsorEvidence: '',
+      },
+      {
+        url: 'https://acme.example/careers/9', title: 'BI Developer', company: 'Northwind',
+        sourceBoard: 'LinkedIn', salaryText: '$100K', sponsorEvidence: 'We sponsor visas for this role.',
+      },
+    ],
+  }, T1);
+
+  const outcome = applyJobPageFacts(data, [
+    {
+      url: 'https://www.linkedin.com/jobs/view/3928123456/', ok: true, reason: '', board: 'linkedin',
+      salaryRange: '$120K–$150K', salaryMin: 120000, salaryMax: 150000,
+      authorization: ['We sponsor H-1B visas for this role.'],
+    },
+    {
+      url: 'https://acme.example/careers/9', ok: true, reason: '', board: 'jobright.ai',
+      salaryRange: '$130K', salaryMin: 130000, salaryMax: 130000,
+      authorization: ['Visa sponsorship is available for this team.'],
+    },
+    {
+      url: 'https://acme.example/careers/ghost', ok: false, reason: 'the page answered 403', board: '',
+      salaryRange: '', salaryMin: null, salaryMax: null, authorization: [],
+    },
+  ], T2);
+
+  assert.deepEqual(outcome, { matched: 2, updated: 1 }, 'only the row with room to fill counts as updated');
+
+  const [filled, kept] = data.jobs;
+  assert.equal(filled.sourceBoard, 'linkedin', 'an empty board is named from the link host');
+  assert.equal(filled.salary, '$120K–$150K');
+  assert.equal(filled.sponsorEvidence, 'We sponsor H-1B visas for this role.');
+  assert.equal(filled.updatedAt, T2);
+  assert.equal('salaryMin' in filled, false, 'the bounds stay out of the row');
+  assert.equal('salaryMax' in filled, false);
+
+  assert.equal(kept.sourceBoard, 'LinkedIn', 'the board the alert named is left alone');
+  assert.equal(kept.salary, '$100K');
+  assert.equal(kept.sponsorEvidence, 'We sponsor visas for this role.');
+  assert.equal(kept.updatedAt, T1, 'a row nothing could fill keeps its timestamp');
+});
+
+test('applyJobPageFacts quotes whole sentences, drops failed pages and tolerates an empty batch', () => {
+  const data = emptyData();
+  mergeAlerts(data, { items: [{ url: 'https://acme.example/jobs/1', title: 'Analyst', company: 'Acme' }] }, T1);
+  const line = 'We sponsor H-1B visas for this role and support every new graduate on the team.';
+
+  const outcome = applyJobPageFacts(data, [
+    {
+      url: 'https://acme.example/jobs/1', ok: true, reason: '', board: '', salaryRange: '',
+      salaryMin: null, salaryMax: null, authorization: [line, line, line, line],
+    },
+    {
+      url: 'https://acme.example/jobs/404', ok: false, reason: 'the page answered 403', board: '',
+      salaryRange: '$99K', salaryMin: 99000, salaryMax: 99000, authorization: [line],
+    },
+  ], T2);
+
+  assert.deepEqual(outcome, { matched: 1, updated: 1 }, 'a failed page fills nothing in');
+  const job = data.jobs[0];
+  assert.ok(job.sponsorEvidence.length <= 240, 'the quote stays inside the cell ceiling');
+  assert.equal(job.sponsorEvidence.endsWith('.'), true, 'a sentence is kept or dropped whole, never cut short');
+  assert.equal(job.sponsorEvidence.length > 0, true);
+  assert.equal(job.salary, '', 'a page with no pay range leaves the salary alone');
+  assert.equal(job.sourceBoard, '', 'an unknown host names no board');
+
+  assert.deepEqual(applyJobPageFacts(data, [], T2), { matched: 0, updated: 0 });
+  assert.deepEqual(applyJobPageFacts(data, null, T2), { matched: 0, updated: 0 });
+  assert.equal(data.jobs.length, 1, 'no page result ever adds a row');
 });
 
 test('an alert item titled with an [image: …] caption is skipped, never saved as a job', () => {

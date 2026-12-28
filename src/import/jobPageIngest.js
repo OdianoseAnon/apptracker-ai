@@ -13,15 +13,18 @@
  *   - a sentence is only offered when it reads like prose: fragments, nav
  *     chrome, cookie notices and anything carrying a URL are rejected.
  *
- * The module is a stub for now - the app does not call it yet. Wiring it onto
- * the Pull Alerts flow is the next step, one `ingestJobPage(url)` per new row.
- * It is Node-side code (it needs `fetch`), so the server never serves it to the
- * browser, and it writes nothing anywhere.
+ * The one caller is the Pull Alerts flow: once the alert merge has stored its new
+ * rows, the browser posts their links to POST /api/imports/job-pages and this
+ * module reads them a few pages at a time. A page that answers 403, that runs
+ * out of time or that is not HTML contributes nothing, so the row keeps exactly
+ * what the alert said about it. It is Node-side code (it needs `fetch`), so the
+ * server never serves it to the browser, and it writes nothing anywhere.
  */
 
 import { pathToFileURL } from 'node:url';
+import { detectBoardFromUrl } from '../domain/alertParser.js';
 import { htmlToText } from '../domain/emailMessage.js';
-import { annualSalaryOf } from '../domain/salary.js';
+import { MAX_SALARY_BOUND, annualSalaryOf } from '../domain/salary.js';
 import { normalizeJobUrl } from '../domain/url.js';
 
 /** Pages bigger than this are cut before parsing; a posting's facts sit early. */
@@ -38,6 +41,15 @@ export const MIN_SENTENCE_CHARS = 25;
 
 /** How long one page may take before the fetch is abandoned. */
 export const FETCH_TIMEOUT_MS = 15_000;
+
+/** Most posting links one request carries; the route refuses anything longer. */
+export const MAX_BATCH_URLS = 12;
+
+/** The ceiling on how many pages are read at the same time. */
+export const MAX_CONCURRENT_PAGES = 4;
+
+/** How many pages a batch reads at once when the caller does not say. */
+export const DEFAULT_CONCURRENT_PAGES = 3;
 
 /**
  * Words a posting uses when it talks about hiring an international candidate.
@@ -193,14 +205,18 @@ function shortMoney(amount) {
 }
 
 /**
- * The short salary range a posting states: "$120K–$150K" for a yearly range,
- * "$45/hr" for an hourly one, "" when the page names no plausible pay. Never a
- * paragraph, and never a number nobody would offer.
+ * The salary a posting states, as the short text one cell can hold
+ * ("$120K–$150K", "$45/hr") and as the two yearly bounds behind it. The first
+ * figure that passes the plausibility rules wins, so a page that mentions a
+ * bonus before its pay range is read by the pay range. Each bound is capped at
+ * MAX_SALARY_BOUND, the ceiling the Salary filter stops at: one odd number on a
+ * page cannot stretch a bracket. A page that states no plausible pay yields "".
  * @param {unknown} text the readable text of a job page
- * @returns {string}
+ * @returns {{ salaryRange: string, salaryMin: number | null, salaryMax: number | null }}
  */
-export function shortSalaryOf(text) {
-  if (typeof text !== 'string' || text === '') return '';
+export function salaryFactsOf(text) {
+  const none = { salaryRange: '', salaryMin: null, salaryMax: null };
+  if (typeof text !== 'string' || text === '') return none;
   for (const match of text.matchAll(new RegExp(SALARY_PATTERN.source, 'g'))) {
     const candidate = tidy(match[0]);
     const amounts = [...candidate.matchAll(new RegExp(MONEY_TOKEN.source, 'g'))]
@@ -216,28 +232,73 @@ export function shortSalaryOf(text) {
     const annual = annualSalaryOf(candidate);
     if (annual === null || annual < MIN_PLAUSIBLE_ANNUAL || annual > MAX_PLAUSIBLE_ANNUAL) continue;
 
-    if (hourly) {
-      const rate = (value) => `$${Number(value.toFixed(2))}/hr`;
-      return high === null ? rate(low) : `${rate(low)}–${rate(high)}`;
-    }
-    return high === null ? shortMoney(low) : `${shortMoney(low)}–${shortMoney(high)}`;
+    // Both figures of a range share one period, so the top bound is the yearly
+    // amount scaled by the ratio the page itself states.
+    const top = high === null ? annual : Math.round(annual * (high / low));
+    const salaryMin = Math.min(annual, MAX_SALARY_BOUND);
+    const salaryMax = Math.min(Math.max(top, annual), MAX_SALARY_BOUND);
+    const rate = (value) => `$${Number(value.toFixed(2))}/hr`;
+    let salaryRange;
+    if (hourly) salaryRange = high === null ? rate(low) : `${rate(low)}–${rate(high)}`;
+    else salaryRange = high === null ? shortMoney(low) : `${shortMoney(low)}–${shortMoney(high)}`;
+    return { salaryRange, salaryMin, salaryMax };
   }
-  return '';
+  return none;
+}
+
+/**
+ * The short salary range alone: "$120K–$150K" for a yearly range, "$45/hr" for
+ * an hourly one, "" when the page names no plausible pay. Never a paragraph,
+ * and never a number nobody would offer.
+ * @param {unknown} text the readable text of a job page
+ * @returns {string}
+ */
+export function shortSalaryOf(text) {
+  return salaryFactsOf(text).salaryRange;
 }
 
 /**
  * Everything a page is allowed to contribute to a job row: the short salary
- * range and the authorization sentence(s). Pure, so a test can feed it text.
+ * range with its yearly bounds, and the authorization sentence(s). Pure, so a
+ * test can feed it text.
  * @param {unknown} text the readable text of a job page
- * @returns {{ salaryRange: string, authorization: string[] }}
+ * @returns {{ salaryRange: string, salaryMin: number | null, salaryMax: number | null, authorization: string[] }}
  */
 export function parseJobPageText(text) {
   return {
-    salaryRange: shortSalaryOf(text),
+    ...salaryFactsOf(text),
     authorization: authorizationSentences(text),
   };
 }
 
+
+/** The media types a job posting may arrive as; anything else is no page to read. */
+const HTML_TYPE = /^(?:text\/html|application\/xhtml\+xml)$/i;
+
+/**
+ * @param {unknown} response a fetch response
+ * @returns {string} the media type alone ("text/html"), or "" when the response does not name one
+ */
+function contentTypeOf(response) {
+  const headers = response !== null && typeof response === 'object' ? response.headers : null;
+  if (headers === null || headers === undefined || typeof headers.get !== 'function') return '';
+  const raw = headers.get('content-type');
+  if (typeof raw !== 'string') return '';
+  return raw.split(';')[0].trim().toLowerCase();
+}
+
+/**
+ * The answer for a page that contributes nothing: the link is reported back
+ * with the short reason, so the caller can leave the row exactly as the alert
+ * described it.
+ * @param {string} url the normalized link, or "" when the link itself was unusable
+ * @param {string} reason why the page contributed nothing
+ * @returns {{ url: string, ok: boolean, reason: string, board: string, salaryRange: string,
+ *   salaryMin: number | null, salaryMax: number | null, authorization: string[] }}
+ */
+function unreadable(url, reason) {
+  return { url, ok: false, reason, board: '', salaryRange: '', salaryMin: null, salaryMax: null, authorization: [] };
+}
 
 /**
  * Fetch one posting, keep its facts and let the HTML go. The page is read into
@@ -249,18 +310,16 @@ export function parseJobPageText(text) {
  *   fetch?: typeof fetch, timeoutMs?: number, signal?: AbortSignal,
  * }} [options] `fetch` is injectable, so a test never touches the network
  * @returns {Promise<{
- *   url: string, ok: boolean, reason: string, salaryRange: string, authorization: string[],
+ *   url: string, ok: boolean, reason: string, board: string, salaryRange: string,
+ *   salaryMin: number | null, salaryMax: number | null, authorization: string[],
  * }>} `ok: false` with a short `reason` when the page could not be read
  */
 export async function ingestJobPage(rawUrl, options = {}) {
-  const empty = { salaryRange: '', authorization: [] };
   const url = normalizeJobUrl(rawUrl);
-  if (url === null) return { url: '', ok: false, reason: 'the link is not an http or https URL', ...empty };
+  if (url === null) return unreadable('', 'the link is not an http or https URL');
 
   const fetchImpl = typeof options.fetch === 'function' ? options.fetch : globalThis.fetch;
-  if (typeof fetchImpl !== 'function') {
-    return { url, ok: false, reason: 'no fetch is available in this runtime', ...empty };
-  }
+  if (typeof fetchImpl !== 'function') return unreadable(url, 'no fetch is available in this runtime');
 
   const timeoutMs = Number.isInteger(options.timeoutMs) && options.timeoutMs > 0 ? options.timeoutMs : FETCH_TIMEOUT_MS;
   const signal = options.signal ?? (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
@@ -277,38 +336,66 @@ export async function ingestJobPage(rawUrl, options = {}) {
     });
     if (response === null || typeof response !== 'object' || response.ok !== true) {
       const status = response !== null && typeof response === 'object' ? response.status : 0;
-      return { url, ok: false, reason: `the page answered ${status}`, ...empty };
+      return unreadable(url, `the page answered ${status}`);
     }
+    const type = contentTypeOf(response);
+    if (type !== '' && !HTML_TYPE.test(type)) return unreadable(url, `the page is not HTML (${type})`);
     html = await response.text();
   } catch (error) {
     const name = error instanceof Error && error.name !== '' ? error.name : 'error';
-    return { url, ok: false, reason: `the page could not be read (${name})`, ...empty };
+    const timedOut = name === 'TimeoutError' || name === 'AbortError';
+    return unreadable(url, timedOut
+      ? `the page took longer than ${Math.round(timeoutMs / 1000)} s`
+      : `the page could not be read (${name})`);
   }
 
   const text = htmlToText(html.slice(0, MAX_PAGE_CHARS));
   html = ''; // the markup is dropped here: it is never stored, returned or written
-  return { url, ok: true, reason: '', ...parseJobPageText(text) };
+  return { url, ok: true, reason: '', board: detectBoardFromUrl(url), ...parseJobPageText(text) };
 }
 
 /**
- * Ingest a list of links one after another, so a caller can enrich a batch of
- * freshly pulled rows. Each answer is reported, failures included, and nothing
- * is kept between pages.
+ * Read a batch of links a few pages at a time, so a caller can enrich the rows
+ * an alert merge just stored. The answers come back in the order the links were
+ * given, and one page can never sink the batch: a link that answers 403, that
+ * runs out of time, that is not HTML or that throws is reported as `ok: false`
+ * with its short reason while every other page still answers. Nothing is kept
+ * between pages.
  * @param {string[]} urls
- * @param {{ fetch?: typeof fetch, timeoutMs?: number, signal?: AbortSignal }} [options]
- * @returns {Promise<{ url: string, ok: boolean, reason: string, salaryRange: string, authorization: string[] }[]>}
+ * @param {{ fetch?: typeof fetch, timeoutMs?: number, signal?: AbortSignal, concurrency?: number }} [options]
+ *   `concurrency` is clamped to 1..MAX_CONCURRENT_PAGES
+ * @returns {Promise<{ url: string, ok: boolean, reason: string, board: string, salaryRange: string,
+ *   salaryMin: number | null, salaryMax: number | null, authorization: string[] }[]>}
  */
 export async function ingestJobPages(urls, options = {}) {
   const list = Array.isArray(urls) ? urls.filter((url) => typeof url === 'string' && url.trim() !== '') : [];
-  const results = [];
-  for (const url of list) {
-    results.push(await ingestJobPage(url, options));
-  }
+  if (list.length === 0) return [];
+  const wanted = options !== null && typeof options === 'object' ? options.concurrency : 0;
+  const asked = Number.isInteger(wanted) && wanted > 0 ? wanted : DEFAULT_CONCURRENT_PAGES;
+  const limit = Math.max(1, Math.min(asked, MAX_CONCURRENT_PAGES));
+
+  const results = new Array(list.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < list.length) {
+      const index = next;
+      next += 1;
+      try {
+        results[index] = await ingestJobPage(list[index], options);
+      } catch (error) {
+        const name = error instanceof Error && error.name !== '' ? error.name : 'error';
+        results[index] = unreadable(list[index], `the page could not be read (${name})`);
+      }
+    }
+  };
+
+  const workers = Array.from({ length: Math.min(limit, list.length) }, () => worker());
+  await Promise.all(workers);
   return results;
 }
 
 /**
- * The stub's command line: `node src/import/jobPageIngest.js <url> [<url> …]`
+ * The module's command line: `node src/import/jobPageIngest.js <url> [<url> …]`
  * prints what each page would contribute. Nothing is saved anywhere.
  */
 async function main() {

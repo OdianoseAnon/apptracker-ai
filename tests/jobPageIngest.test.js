@@ -1,12 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  DEFAULT_CONCURRENT_PAGES,
+  MAX_BATCH_URLS,
+  MAX_CONCURRENT_PAGES,
   MAX_SENTENCES,
   authorizationSentences,
   ingestJobPage,
   ingestJobPages,
   looksLikeProse,
   parseJobPageText,
+  salaryFactsOf,
   shortSalaryOf,
 } from '../src/import/jobPageIngest.js';
 
@@ -43,6 +47,26 @@ test('shortSalaryOf keeps a short range or hourly rate and refuses noise', () =>
   for (const [text, expected] of cases) {
     assert.equal(shortSalaryOf(text), expected, String(text));
   }
+});
+
+test('salaryFactsOf annualises hourly and monthly pay and caps both bounds at $200K', () => {
+  assert.deepEqual(salaryFactsOf('The rate is $45/hr for this contract'), {
+    salaryRange: '$45/hr',
+    salaryMin: 93600,
+    salaryMax: 93600,
+  });
+  assert.deepEqual(salaryFactsOf('Pay: $5,000 per month'), {
+    salaryRange: '$5K',
+    salaryMin: 60000,
+    salaryMax: 60000,
+  });
+  const wide = salaryFactsOf('Compensation: $150,000 - $400,000 per year');
+  assert.equal(wide.salaryRange, '$150K–$400K', 'the cell keeps the range the page itself states');
+  assert.equal(wide.salaryMin, 150000);
+  assert.equal(wide.salaryMax, 200000, 'a bound above the filter ceiling is capped, not stored');
+  assert.equal(salaryFactsOf('Base: $250,000 per year').salaryMin, 200000);
+  assert.deepEqual(salaryFactsOf('DOE'), { salaryRange: '', salaryMin: null, salaryMax: null });
+  assert.deepEqual(salaryFactsOf(null), { salaryRange: '', salaryMin: null, salaryMax: null });
 });
 
 test('authorizationSentences keeps only the sentence around a sponsorship or OPT/CPT match', () => {
@@ -86,10 +110,12 @@ test('looksLikeProse rejects fragments, links and cookie banners', () => {
   assert.equal(looksLikeProse('A '.repeat(200)), false, 'a paragraph is not a sentence');
 });
 
-test('parseJobPageText returns only the short salary range and the sentences', () => {
+test('parseJobPageText returns the salary facts and the sentences', () => {
   const facts = parseJobPageText('Salary: $120,000 - $150,000 per year. We sponsor H-1B visas for this role.');
-  assert.deepEqual(Object.keys(facts).sort(), ['authorization', 'salaryRange']);
+  assert.deepEqual(Object.keys(facts).sort(), ['authorization', 'salaryMax', 'salaryMin', 'salaryRange']);
   assert.equal(facts.salaryRange, '$120K–$150K');
+  assert.equal(facts.salaryMin, 120000);
+  assert.equal(facts.salaryMax, 150000);
   assert.deepEqual(facts.authorization, ['We sponsor H-1B visas for this role.']);
   assert.equal(JSON.stringify(facts).includes('120,000'), false, 'no raw figure and no page text is carried out');
 });
@@ -98,7 +124,7 @@ test('ingestJobPage fetches once, keeps the facts and hands back no HTML', async
   const calls = [];
   const fakeFetch = async (url, init) => {
     calls.push({ url, init });
-    return { ok: true, status: 200, text: async () => PAGE };
+    return { ok: true, status: 200, headers: { get: () => 'text/html; charset=utf-8' }, text: async () => PAGE };
   };
 
   const result = await ingestJobPage('https://acme.example/careers/data-analyst?utm_source=x', { fetch: fakeFetch });
@@ -108,11 +134,54 @@ test('ingestJobPage fetches once, keeps the facts and hands back no HTML', async
   assert.equal(result.ok, true);
   assert.equal(result.reason, '');
   assert.equal(result.salaryRange, '$120K–$150K');
+  assert.equal(result.salaryMin, 120000);
+  assert.equal(result.salaryMax, 150000);
+  assert.equal(result.board, '', 'an unknown host names no board');
   assert.equal(result.authorization.length, 2);
-  assert.deepEqual(Object.keys(result).sort(), ['authorization', 'ok', 'reason', 'salaryRange', 'url']);
+  assert.deepEqual(
+    Object.keys(result).sort(),
+    ['authorization', 'board', 'ok', 'reason', 'salaryMax', 'salaryMin', 'salaryRange', 'url'],
+  );
   assert.equal(JSON.stringify(result).includes('<'), false, 'no markup leaves the function');
   assert.equal('html' in result, false);
   assert.equal('responsibilities' in result, false, 'the bulky description is never kept');
+});
+
+test('ingestJobPage names the board its link host belongs to', async () => {
+  const fake = async () => ({
+    ok: true, status: 200, headers: { get: () => 'text/html' }, text: async () => PAGE,
+  });
+  const linkedin = await ingestJobPage('https://www.linkedin.com/jobs/view/4012345678', { fetch: fake });
+  assert.equal(linkedin.board, 'linkedin');
+  assert.equal(linkedin.ok, true);
+  const other = await ingestJobPage('https://careers.acme.example/jobs/9', { fetch: fake });
+  assert.equal(other.board, '');
+});
+
+test('ingestJobPage refuses a page that is not HTML and one that runs out of time', async () => {
+  const pdf = await ingestJobPage('https://acme.example/jobs/spec.pdf', {
+    fetch: async () => ({
+      ok: true, status: 200, headers: { get: () => 'application/pdf' }, text: async () => '%PDF-1.4',
+    }),
+  });
+  assert.equal(pdf.ok, false);
+  assert.match(pdf.reason, /not HTML/);
+  assert.equal(pdf.salaryRange, '');
+  assert.equal(pdf.salaryMin, null);
+  assert.equal(pdf.board, '');
+  assert.deepEqual(pdf.authorization, []);
+
+  const slow = await ingestJobPage('https://acme.example/jobs/slow', {
+    timeoutMs: 5000,
+    fetch: async () => {
+      const error = new Error('timed out');
+      error.name = 'TimeoutError';
+      throw error;
+    },
+  });
+  assert.equal(slow.ok, false);
+  assert.match(slow.reason, /longer than 5 s/);
+  assert.equal(slow.salaryRange, '');
 });
 
 test('ingestJobPage reports a failed fetch, a non-job link and a batch in order', async () => {
@@ -143,4 +212,38 @@ test('ingestJobPage reports a failed fetch, a non-job link and a batch in order'
   );
   assert.equal(batch.length, 2, 'blank links are dropped before any fetch');
   assert.deepEqual(batch.map((entry) => entry.ok), [true, false]);
+});
+
+test('ingestJobPages keeps a batch inside the concurrency ceiling and reports each failing page', async () => {
+  const urls = Array.from({ length: 6 }, (_, index) => `https://acme.example/jobs/${index}`);
+  let running = 0;
+  let peak = 0;
+  const fakeFetch = async (url) => {
+    running += 1;
+    peak = Math.max(peak, running);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    running -= 1;
+    if (url.endsWith('/2')) return { ok: false, status: 403, text: async () => '' };
+    if (url.endsWith('/4')) throw new TypeError('socket hang up');
+    return { ok: true, status: 200, headers: { get: () => 'text/html' }, text: async () => PAGE };
+  };
+
+  const results = await ingestJobPages(urls, { fetch: fakeFetch, concurrency: 99 });
+  assert.equal(results.length, urls.length);
+  assert.deepEqual(results.map((entry) => entry.url), urls, 'answers come back in the order the links were given');
+  assert.deepEqual(results.map((entry) => entry.ok), [true, true, false, true, false, true]);
+  assert.match(results[2].reason, /403/);
+  assert.match(results[4].reason, /socket hang up|TypeError/);
+  assert.equal(results[0].salaryRange, '$120K–$150K', 'the pages that answered still carry their facts');
+  assert.equal(results[0].salaryMin, 120000);
+  assert.ok(peak <= MAX_CONCURRENT_PAGES, `at most ${MAX_CONCURRENT_PAGES} pages at once (peak ${peak})`);
+  assert.equal(peak, MAX_CONCURRENT_PAGES, 'the answer that asked for 99 was capped');
+
+  assert.equal(MAX_BATCH_URLS, 12, 'the route refuses a longer list');
+  assert.ok(DEFAULT_CONCURRENT_PAGES <= MAX_CONCURRENT_PAGES, 'the default sits under the ceiling');
+  assert.deepEqual(await ingestJobPages([], { fetch: fakeFetch }), []);
+  assert.deepEqual(await ingestJobPages(null, { fetch: fakeFetch }), []);
+
+  const gentle = await ingestJobPages(urls.slice(0, 2), { fetch: fakeFetch, concurrency: 1 });
+  assert.deepEqual(gentle.map((entry) => entry.ok), [true, true], 'one at a time still answers every link');
 });

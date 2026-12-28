@@ -112,6 +112,8 @@ const MAX_RUN_TITLES = 20;
 const MAX_CONTRACT_MONTHS = 60;
 const MAX_SPONSOR_EVIDENCE = 240;
 const MAX_RESPONSIBILITIES = 1200;
+/** Longest salary text a posting page may write into a row. */
+const MAX_SALARY_TEXT = 120;
 /** Control characters that never belong in stored responsibilities (newline is kept). */
 const CONTROL_CHARS = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g;
 
@@ -1507,6 +1509,80 @@ export function mergeAlerts(data, snapshot, now = nowIso()) {
   const run = { startedAt: now, status: 'succeeded', found: items.length, inserted, skipped, titles };
   data.lastAlertImport = run;
   return run;
+}
+
+/**
+ * Join the quoted sponsorship sentences as long as the whole quote fits the
+ * sponsor-evidence ceiling: a sentence is kept, or left out, whole - never cut
+ * in the middle.
+ * @param {unknown} sentences the `authorization` list of one page result
+ * @returns {string}
+ */
+function wholeSentencesOf(sentences) {
+  if (!Array.isArray(sentences)) return '';
+  let kept = '';
+  for (const item of sentences) {
+    const sentence = textOf(item).trim();
+    if (sentence === '') continue;
+    const next = kept === '' ? sentence : `${kept} ${sentence}`;
+    if (next.length > MAX_SPONSOR_EVIDENCE) break;
+    kept = next;
+  }
+  return kept;
+}
+
+/**
+ * Fill in what the enrichment route read from a posting page. Only fields the
+ * alert left empty are touched: a salary, a board or a sponsorship sentence the
+ * email itself stated always wins, so nothing an import already said is
+ * overwritten. The numeric salary bounds stay in the route's answer and are not
+ * stored, because the salary filter reads bounds off the salary text with the
+ * same rules.
+ * @param {Record<string, any>} data the document, mutated in place
+ * @param {any[]} results the `results` of POST /api/imports/job-pages, one entry per link
+ * @param {string} [now] ISO timestamp, injectable for tests
+ * @returns {{ matched: number, updated: number }} how many rows a result named, and how many of those changed
+ */
+export function applyJobPageFacts(data, results, now = nowIso()) {
+  const list = Array.isArray(results) ? results : [];
+  const byUrl = new Map();
+  for (const entry of list) {
+    if (entry === null || typeof entry !== 'object' || entry.ok !== true) continue;
+    const url = normalizeJobUrl(entry.url);
+    if (url !== null) byUrl.set(url, entry);
+  }
+  if (byUrl.size === 0) return { matched: 0, updated: 0 };
+
+  let matched = 0;
+  let updated = 0;
+  for (const job of Array.isArray(data?.jobs) ? data.jobs : []) {
+    if (job === null || typeof job !== 'object') continue;
+    const facts = typeof job.url === 'string' ? byUrl.get(job.url) : undefined;
+    if (facts === undefined) continue;
+    matched += 1;
+    let changed = false;
+
+    const board = normalizeBoardLabel(facts.board);
+    if (job.sourceBoardManual !== true && textOf(job.sourceBoard) === '' && board !== '') {
+      job.sourceBoard = board;
+      changed = true;
+    }
+    const salary = textOf(facts.salaryRange).trim().slice(0, MAX_SALARY_TEXT);
+    if (textOf(job.salary) === '' && salary !== '') {
+      job.salary = salary;
+      changed = true;
+    }
+    const evidence = wholeSentencesOf(facts.authorization);
+    if (textOf(job.sponsorEvidence) === '' && evidence !== '') {
+      job.sponsorEvidence = evidence;
+      changed = true;
+    }
+    if (changed) {
+      job.updatedAt = now;
+      updated += 1;
+    }
+  }
+  return { matched, updated };
 }
 
 /**

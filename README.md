@@ -201,6 +201,13 @@ What the parser does with each message:
 6. **Never overwrites anything you already track**: existing jobs keep their stage, notes, dates and
    manually chosen board; only new URLs become rows. The run is kept as `lastAlertImport` and reported in
    the banner as `Added "Role A", "Role B" (+N more) from alerts (K skipped).`
+7. **Fills in what the alert left out from the posting page.** Once the new rows are stored, the browser
+   sends their links to `POST /api/imports/job-pages` in batches of `JOB_PAGE_BATCH` (12) and
+   `applyJobPageFacts` fills in a board, a short salary range or a sponsorship sentence only where the row
+   is still empty, so nothing the email said is overwritten. The banner then reads `Added "Role A" from
+   alerts (K skipped). Filled in N rows from the posting pages.` A page that answers 403, that runs out of
+   time or that is not HTML contributes nothing: the row stays as the alert described it and the rest of the
+   batch still arrives.
 
 Three guards keep junk rows out. A message whose subject (or, for a paste with no subject, its opening lines)
 reads like an account-security notice — `verification code`, `new device signed in`, `password changed` — is
@@ -311,7 +318,9 @@ when the web app URL is used), an 8 MB size cap, and tests asserting the feed fi
 unchanged after a read and that neither the deployment path nor the token reaches the browser. The bridge
 script itself (`docs/apps-script/Code.gs`) is scanned too: `GmailApp.search` and message getters only, never
 a label, mark-as-read, trash or send call — its one write is the `apptracker-alerts.json` file in your own
-Drive, and `doGet` only reads that file back out.
+Drive, and `doGet` only reads that file back out. The posting-page reader (`src/import/jobPageIngest.js`) sits in the
+same guard: it only ever fetches a page into memory and writes nothing, and the server still writes no file of
+its own.
 
 ## Stages
 
@@ -362,7 +371,7 @@ closes it, and picking an action closes it again):
 | In the drawer | What it does |
 |---|---|
 | Import from Brave | reads the bookmarks snapshot (see above) |
-| Pull Alerts | pulls the alerts feed, then Gmail when no feed is configured |
+| Pull Alerts | pulls the alerts feed, then Gmail when no feed is configured, and fills in the new rows from their posting pages |
 | Export JSON / Export CSV | the two downloads |
 | Import JSON | replaces the document from a backup file |
 | Archive | switches the list to the archived (Rejected) jobs and back |
@@ -472,7 +481,8 @@ contrast test: every ink/surface pair in the light theme is at least 4.5:1.
 
 ## API
 
-Four JSON endpoints on the loopback interface, all `GET`, all read-only:
+Five JSON endpoints on the loopback interface. Four are `GET` and read-only; the fifth, `POST
+/api/imports/job-pages`, reads the posting pages the browser hands it and keeps nothing:
 
 | Endpoint | Answer |
 |---|---|
@@ -480,11 +490,12 @@ Four JSON endpoints on the loopback interface, all `GET`, all read-only:
 | `/api/imports/brave` | `{ "snapshot": { items: [...], boards: [...] } }`, or `422` with the error envelope when the bookmarks file or folder is unusable |
 | `/api/imports/gmail` | `{ "snapshot": { "source": "gmail", "messages": [...], "items": [...] } }` (the same item shape the alert parser produces), `501 GMAIL_NOT_CONFIGURED` while `GMAIL_USER` / `GMAIL_APP_PASSWORD` are unset, `422 GMAIL_AUTH_FAILED` (with `authRequired: true`) when Google rejects the login, or `422 IMPORT_FAILED` when the search or the connection fails |
 | `/api/imports/alerts-file` | `{ "snapshot": { "source": "alerts_url", "urlHost", "exportedAt", "messageCount", "sizeBytes", "feed" } }` when the Apps Script web app URL is configured (or `"source": "alerts_file"` with `"fileName"` for a local copy; `feed` is the raw `apptracker-alerts.json` text the browser parses), `501 ALERTS_FILE_NOT_CONFIGURED` while neither `JOBTRACKER_ALERTS_URL` nor `JOBTRACKER_ALERTS_FILE` is set, or `422 IMPORT_FAILED` when the feed is missing, unreachable, too large, not JSON or has no `messages` list |
+| `/api/imports/job-pages` (`POST`) | takes `{ "urls": ["https://example.com/job/1"] }`, at most `MAX_BATCH_URLS` (12) links, and answers `{ "results": [{ "url", "ok", "reason", "board", "salaryRange", "salaryMin", "salaryMax", "authorization" }] }`, one entry per link in the order it was sent; `400 VALIDATION_ERROR` (with `field: "urls"`) for a malformed body or a longer list. A page that answered 403, timed out or was not HTML comes back with `ok: false` and its reason, never as a failed request |
 
 Everything else is static: `/`, `/app.js`, `/storage.js`, `/styles.css`, `/seed.json`, and the eight rule
 modules `/src/domain/{boards,url,dates,stages,salary,usLocations,alertParser,emailMessage}.js` that the browser
-imports and the Node tests import from `src/domain/` directly. Any other path, `POST`, `PATCH` or `DELETE` is
-a `404`.
+imports and the Node tests import from `src/domain/` directly. Any other path, and any other `POST`, `PATCH`
+or `DELETE`, is a `404`.
 There is no `/api/jobs`: the page reads and writes its own storage.
 
 ## Layout
@@ -493,9 +504,9 @@ There is no `/api/jobs`: the page reads and writes its own storage.
 src/main.js            entry point: config, listen, shutdown (no database, no state on disk)
 src/server.js          createServer({ config }) + the fixed list of files it will serve
 src/config.js          environment variables plus the optional, read-only .env file
-src/http/              router, error envelope, /api/health and the three /api/imports/* routes
+src/http/              router, error envelope, /api/health and the four /api/imports/* routes
 src/domain/            stages, errors, URL, date, salary, US locations, boards, alert parser and .eml reader (shared with the browser)
-src/import/            the read-only bookmarks reader, the read-only Gmail IMAP reader, the read-only alerts-feed reader and the Phase 3 page-ingest stub
+src/import/            the read-only bookmarks reader, the read-only Gmail IMAP reader, the read-only alerts-feed reader and the read-only posting-page reader
 public/index.html      the page, its inline theme script, the header with the ☰ Menu drawer and the manual alert dialog
 public/app.js          the UI: rendering, events, imports (Brave, alerts, Gmail, alerts feed), export, wipe
 public/storage.js      the data layer: the document in localStorage, validation, filters, alert merge, seen ledger, CSV
@@ -515,33 +526,42 @@ No AI of any kind: no matching against your own documents, no drafting of letter
 summarising of job pages, no scoring, no chat assistant. No AI provider is contacted, and no API key
 variable is read.
 
-### Scraping and enrichment
+### Scraping and enrichment beyond the posting page
 
-No job page is fetched, parsed or opened while you use the app. Company, location and salary are whatever
-you typed or whatever the job-alert email itself said; the only guesses the app makes are the company name
-derived from a link's host and the fields an alert states in its own text. Alert imports read the message
-text only — no job page is opened, no board is queried, and the server never loads a browser or a headless
-one.
+Company, location and salary are whatever you typed or whatever the job-alert email itself said; the only
+guesses the app makes are the company name derived from a link's host and the fields an alert states in its
+own text. There is one exception, and only on a pull: the posting page a freshly inserted row links to is
+read once to fill in what the alert left empty (below). No board is queried, no profile is scraped, nothing
+is read when you edit, filter or open a row, and the server never loads a browser or a headless one.
 
-**Phase 3 stub (`src/import/jobPageIngest.js`).** The next phase is a temporary, opt-in
-download-and-parse pipeline, and its helper module is already written and tested, though nothing calls it
-yet: `pullAlerts`, the Gmail path and the bookmarks import never touch it, and the server does not serve it
-to the browser. When it is wired up, one `ingestJobPage(url)` per new row is meant to:
+**Posting-page reader (`src/import/jobPageIngest.js`, `POST /api/imports/job-pages`).** Pull Alerts sends
+the links of the rows the merge just inserted to the server in batches of at most `JOB_PAGE_BATCH` (12), the
+route reads at most `MAX_CONCURRENT_PAGES` (4) pages at once and answers one result per link. One
+`ingestJobPage(url)` per row:
 
-- fetch the posting **into memory only** (`GET`, a 15 s timeout, `MAX_PAGE_CHARS` cap), turn it into
-  readable text with the same `htmlToText` the `.eml` reader uses, and drop the markup inside the same
-  function — no raw HTML is written to disk, kept between pages or handed to a caller;
-- keep the **short salary range** and nothing more verbose (`$109K/yr - $214K/yr` → `$109K–$214K`,
+- fetches the posting **into memory only** (`GET`, `FETCH_TIMEOUT_MS` = 15 s, `MAX_PAGE_CHARS` cap),
+  refuses an answer that is not HTML, turns it into readable text with the same `htmlToText` the `.eml`
+  reader uses, and drops the markup inside the same function — no raw HTML is written to disk, kept between
+  pages or handed to a caller;
+- keeps the **short salary range** and nothing more verbose (`$109K/yr - $214K/yr` → `$109K–$214K`,
   `$45/hr` → `$45/hr`), rejecting anything outside a plausible yearly band so a `$1` or a `$9,000,000` in
-  nav text is not a salary;
-- keep **no responsibilities paragraph** — a job keeps its direct link (`Open ↗`) and nothing bulky;
+  nav text is not a salary, plus its numeric bounds capped at `MAX_SALARY_BOUND` ($200K) so they agree with
+  the salary filter;
+- names the board the link's host belongs to (`detectBoardFromUrl`), and `''` when the host names none;
+- keeps **no responsibilities paragraph** — a job keeps its direct link (`Open ↗`) and nothing bulky;
 - keyword-search the text for `sponsor`, `sponsorship`, `F-1`, `OPT`, `CPT`, `visa`, `H-1B`,
   `authorization` and `work authorization` (whole words, so *optional* is not an OPT), and keep **only the
   full sentence(s)** that match, at most three, each 25–240 characters, with a prose check that rejects
   fragments, nav chrome, cookie/privacy notices and anything carrying a URL.
 
-`authorizationSentences`, `shortSalaryOf`, `looksLikeProse`, `parseJobPageText`, `ingestJobPage` and
-`ingestJobPages` are exported for that wiring; `node src/import/jobPageIngest.js <url>` prints what a page
+`applyJobPageFacts` in `public/storage.js` merges the answers: a board, a salary or a sponsorship sentence is
+filled in only where the row is still empty, a board you set by hand is never touched, and the numeric bounds
+are not stored because the filter reads them off the salary text. A page that answered 403, that timed out or
+that was not HTML contributes nothing — the row stays as the alert described it, the merge that already
+happened is never undone, and the rest of the batch still arrives.
+
+`authorizationSentences`, `shortSalaryOf`, `salaryFactsOf`, `looksLikeProse`, `parseJobPageText`,
+`ingestJobPage` and `ingestJobPages` are exported; `node src/import/jobPageIngest.js <url>` prints what a page
 would contribute and saves nothing.
 
 ### Other browsers and profiles

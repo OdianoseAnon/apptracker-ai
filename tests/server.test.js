@@ -221,6 +221,45 @@ test('GET /api/imports/alerts-file answers 501 until a feed URL or file path is 
   });
 });
 
+test('POST /api/imports/job-pages checks the batch before it reads a single page', async () => {
+  await withAlertsServer({}, async (base) => {
+    const post = (body) => fetch(`${base}/api/imports/job-pages`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: typeof body === 'string' ? body : JSON.stringify(body),
+    });
+
+    for (const payload of [{ links: ['https://acme.example/jobs/1'] }, 'urls=1', '', { urls: 'https://acme.example/jobs/1' }]) {
+      const rejected = await post(payload);
+      assert.equal(rejected.status, 400, `a body that is not { urls: [] } is refused: ${JSON.stringify(payload)}`);
+      assert.equal(rejected.headers.get('cache-control'), 'no-store');
+      const { error } = await rejected.json();
+      assert.equal(error.code, 'VALIDATION_ERROR');
+      assert.equal(error.field, 'urls');
+    }
+
+    const tooMany = await post({
+      urls: Array.from({ length: 13 }, (_, index) => `https://acme.example/jobs/${index}`),
+    });
+    assert.equal(tooMany.status, 400);
+    const overBody = await tooMany.json();
+    assert.equal(overBody.error.code, 'VALIDATION_ERROR');
+    assert.match(overBody.error.message, /12 posting links/);
+
+    const empty = await post({ urls: [] });
+    assert.equal(empty.status, 200);
+    assert.equal(empty.headers.get('cache-control'), 'no-store');
+    assert.deepEqual(await empty.json(), { results: [] });
+
+    const blanks = await post({ urls: ['', '   '] });
+    assert.equal(blanks.status, 200, 'blank links never leave the server to fetch anything');
+    assert.deepEqual((await blanks.json()).results, []);
+
+    const wrongMethod = await fetch(`${base}/api/imports/job-pages`);
+    assert.equal(wrongMethod.status, 404, 'the route reads pages on POST only');
+  });
+});
+
 test('GET /api/imports/alerts-file hands back the feed text and leaves the file untouched', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jobtracker-feed-'));
   const feedPath = path.join(dir, 'apptracker-alerts.json');

@@ -18,6 +18,7 @@ import {
   TABLE_COLUMNS,
   StoreError,
   alertImportMessage,
+  applyJobPageFacts,
   clearData,
   createJob,
   deleteJob as removeStoredJob,
@@ -179,6 +180,12 @@ let searchTimer = null;
 
 /** Age past which the alerts feed is called stale in the banner, in hours. */
 const FEED_STALE_HOURS = 12;
+
+/**
+ * How many posting links one POST /api/imports/job-pages request carries; the
+ * server refuses a longer list, so the links of a big merge go out in batches.
+ */
+const JOB_PAGE_BATCH = 12;
 
 
 function cacheDom() {
@@ -368,6 +375,40 @@ async function getJson(path) {
   let response;
   try {
     response = await fetch(path, { headers: { Accept: 'application/json' } });
+  } catch {
+    throw new StoreError('NETWORK', 'cannot reach the local server - is npm start still running?');
+  }
+  let data = null;
+  try {
+    data = await response.json();
+  } catch {
+    data = null;
+  }
+  if (!response.ok) {
+    const detail = data !== null && typeof data === 'object' && data.error ? data.error : {};
+    throw new StoreError(
+      typeof detail.code === 'string' ? detail.code : 'UNKNOWN',
+      typeof detail.message === 'string' ? detail.message : `the server answered ${response.status}`,
+    );
+  }
+  return data;
+}
+
+/**
+ * POST a JSON body to the local server and read the JSON answer. The only
+ * caller is the posting-page reader for freshly pulled alert rows.
+ * @param {string} path
+ * @param {unknown} body
+ * @returns {Promise<any>}
+ */
+async function postJson(path, body) {
+  let response;
+  try {
+    response = await fetch(path, {
+      method: 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
   } catch {
     throw new StoreError('NETWORK', 'cannot reach the local server - is npm start still running?');
   }
@@ -2886,15 +2927,73 @@ async function importAlertsFromDialog() {
     showBanner('No job links were found in that alert text.', 'info');
     return;
   }
-  finishAlertImport(items);
+  await finishAlertImport(items);
+}
+
+/**
+ * The links of the rows a merge inserted: every job link that was not in the
+ * document before the merge ran.
+ * @param {Set<string>} before the links present before the merge
+ * @returns {string[]}
+ */
+function newUrlsSince(before) {
+  return state.data.jobs
+    .map((job) => job.url)
+    .filter((url) => typeof url === 'string' && url !== '' && !before.has(url));
+}
+
+/**
+ * @param {number} filled how many rows a posting page filled in
+ * @returns {string} the short banner note, or '' when nothing changed
+ */
+function pageFillNote(filled) {
+  if (!Number.isFinite(filled) || filled < 1) return '';
+  return `Filled in ${filled} ${filled === 1 ? 'row' : 'rows'} from the posting pages.`;
+}
+
+/**
+ * Read the posting pages of the rows a pull just inserted through
+ * POST /api/imports/job-pages and fill in the fields a row still has empty. The
+ * links go out in batches of at most JOB_PAGE_BATCH, and a page that answers
+ * 403 or runs out of time, or a server that cannot be reached, only leaves that
+ * row as the alert described it - the merge that already happened is never
+ * undone, and the other pages in the batch still answer.
+ * @param {string[]} urls the links to read
+ * @returns {Promise<number>} how many rows were filled in
+ */
+async function fillInFromPostingPages(urls) {
+  const list = Array.isArray(urls) ? urls.filter((url) => typeof url === 'string' && url !== '') : [];
+  if (list.length === 0) return 0;
+  let updated = 0;
+  for (let start = 0; start < list.length; start += JOB_PAGE_BATCH) {
+    const batch = list.slice(start, start + JOB_PAGE_BATCH);
+    let results = [];
+    try {
+      const answer = await postJson('/api/imports/job-pages', { urls: batch });
+      results = answer !== null && typeof answer === 'object' && Array.isArray(answer.results) ? answer.results : [];
+    } catch {
+      continue; // the merge stands, and a page nobody could read contributes nothing
+    }
+    updated += applyJobPageFacts(state.data, results).updated;
+  }
+  if (updated > 0) {
+    persist();
+    loadBoards();
+    loadJobs();
+    renderHeader();
+  }
+  return updated;
 }
 
 /**
  * Merge parsed alert items into the document, persist, repaint and report the
- * run in one short banner line naming the imported roles.
+ * run in one short banner line naming the imported roles. The rows that were
+ * just inserted then have their posting pages read, and the banner says so when
+ * that filled anything in.
  * @param {Record<string, any>[]} items items from src/domain/alertParser.js
  */
-function finishAlertImport(items) {
+async function finishAlertImport(items) {
+  const before = new Set(state.data.jobs.map((job) => job.url));
   const run = mergeAlerts(state.data, { items });
   purgeBrokenRows();
   persist();
@@ -2903,6 +3002,8 @@ function finishAlertImport(items) {
   loadBoards();
   loadJobs();
   renderHeader();
+  const note = pageFillNote(await fillInFromPostingPages(newUrlsSince(before)));
+  if (note !== '') showBanner(`${alertImportMessage(run)} ${note}`, 'info', 'alerts');
 }
 
 /**
@@ -2978,6 +3079,7 @@ async function pullAlertsFeed(options = {}) {
     ? snapshot.exportedAt.trim()
     : '';
   state.feedExportedAt = exportedAt !== '' && !Number.isNaN(new Date(exportedAt).getTime()) ? exportedAt : '';
+  const before = new Set(state.data.jobs.map((job) => job.url));
   let result;
   try {
     result = importAlertFeedJson(state.data, feedText);
@@ -2998,10 +3100,14 @@ async function pullAlertsFeed(options = {}) {
   loadBoards();
   loadJobs();
   renderHeader();
+  const filled = await fillInFromPostingPages(newUrlsSince(before));
   if (result.run.inserted > 0 || options.quiet !== true) {
     const freshness = feedFreshnessNote(snapshot);
     const message = alertImportMessage(result.run);
-    showBanner(freshness === '' ? message : `${message} ${freshness}`, 'info', 'alerts');
+    const note = pageFillNote(filled);
+    const parts = note === '' ? [message] : [message, note];
+    if (freshness !== '') parts.push(freshness);
+    showBanner(parts.join(' '), 'info', 'alerts');
   }
   return result;
 }
@@ -3082,7 +3188,7 @@ async function pullGmailAlerts() {
     showBanner('Gmail had no job-alert links to import. Check that alert emails are in the inbox.', 'info');
     return;
   }
-  finishAlertImport(items);
+  await finishAlertImport(items);
 }
 
 /**

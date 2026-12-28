@@ -571,3 +571,47 @@ test('index.html and app.js purge the [image: …] rows an older parser stored',
   assert.ok(store.includes('export function purgePlaceholderJobs(data)'));
   assert.ok(store.includes("isPlaceholderTitle, parseAlertText"), 'the guard is the parser\'s own');
 });
+
+test('a pull reads the posting pages of the rows it just inserted and the merge stands when a page fails', () => {
+  const store = fs.readFileSync(path.join(HERE, '..', 'public', 'storage.js'), 'utf8');
+  const ingest = fs.readFileSync(path.join(HERE, '..', 'src', 'import', 'jobPageIngest.js'), 'utf8');
+
+  for (const call of [
+    'async function postJson(path, body)',
+    'function newUrlsSince(before)',
+    'function pageFillNote(filled)',
+    'async function fillInFromPostingPages(urls)',
+    "const answer = await postJson('/api/imports/job-pages', { urls: batch });",
+    'updated += applyJobPageFacts(state.data, results).updated;',
+    'const before = new Set(state.data.jobs.map((job) => job.url));',
+    'await finishAlertImport(items);',
+    'const filled = await fillInFromPostingPages(newUrlsSince(before));',
+    'const note = pageFillNote(await fillInFromPostingPages(newUrlsSince(before)));',
+  ]) {
+    assert.ok(JS.includes(call), `app.js must contain ${call}`);
+  }
+
+  assert.equal(JS.includes('/api/imports?'), false, 'the only POST body goes to /api/imports/job-pages');
+  assert.equal(/postJson\('(?!\/api\/imports\/job-pages')/.test(JS), false, 'no other route is posted to');
+  assert.ok(store.includes('export function applyJobPageFacts(data, results, now = nowIso())'),
+    'storage.js owns the fill-in rules');
+
+  const pageFillNote = extract('pageFillNote');
+  assert.equal(pageFillNote(0), '');
+  assert.equal(pageFillNote(1), 'Filled in 1 row from the posting pages.');
+  assert.equal(pageFillNote(4), 'Filled in 4 rows from the posting pages.');
+  assert.equal(pageFillNote(Number.NaN), '');
+
+  const serverBatch = Number(ingest.match(/export const MAX_BATCH_URLS = (\d+);/)[1]);
+  const browserBatch = Number(JS.match(/const JOB_PAGE_BATCH = (\d+);/)[1]);
+  assert.equal(browserBatch, serverBatch, 'the browser asks for no more links than the route accepts');
+  assert.equal(browserBatch > 0, true);
+
+  const batchLoop = JS.match(/async function fillInFromPostingPages\(urls\) \{[\s\S]*?\n\}/);
+  assert.ok(batchLoop !== null, 'app.js must define fillInFromPostingPages');
+  assert.ok(batchLoop[0].includes('start += JOB_PAGE_BATCH'), 'the links go out in batches, never in one long list');
+  assert.ok(batchLoop[0].includes('} catch {'), 'a failed batch leaves the merge that already happened alone');
+  assert.ok(batchLoop[0].indexOf('persist()') > batchLoop[0].indexOf('applyJobPageFacts'),
+    'nothing is saved until some row was filled in');
+});
+

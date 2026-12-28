@@ -1,6 +1,6 @@
 /**
- * The three read-only import endpoints. All of them answer a snapshot of plain
- * JSON and leave the merging to the browser, which owns `localStorage`:
+ * The import endpoints. All of them answer plain JSON and leave the merging to
+ * the browser, which owns `localStorage`:
  *
  * - GET /api/imports/brave  reads the Brave bookmarks file.
  * - GET /api/imports/gmail  reads the job-alert emails from Gmail, and only
@@ -13,11 +13,16 @@
  *   (the web app's `/exec` address, one plain GET) or from JOBTRACKER_ALERTS_FILE
  *   (a local synced copy; the URL wins when both are set). With neither set it
  *   answers 501. Both sources are read-only.
+ * - POST /api/imports/job-pages  reads the posting pages of the rows the last
+ *   alert merge inserted and answers one result per link: the board its host
+ *   belongs to, the short salary range with its bounds and the sponsorship
+ *   sentence(s). Nothing is stored here - the browser fills in the empty fields
+ *   of its own rows, and a page that cannot be read simply contributes nothing.
  *
  * No run history, no database, nothing written anywhere.
  */
 
-import { ImportError } from '../../domain/errors.js';
+import { AppError, ImportError } from '../../domain/errors.js';
 import {
   ALERTS_FEED_FILE_NAME,
   isAlertsFeedConfigured,
@@ -27,6 +32,7 @@ import {
 } from '../../import/alertFeedFile.js';
 import { readBraveSnapshot } from '../../import/braveSnapshot.js';
 import { isGmailConfigured, readGmailAlerts } from '../../import/gmailImap.js';
+import { MAX_BATCH_URLS, ingestJobPages } from '../../import/jobPageIngest.js';
 import { sendJson } from '../router.js';
 
 /** The message the browser shows when the optional Gmail reader is not set up. */
@@ -34,6 +40,40 @@ const GMAIL_NOT_CONFIGURED_MESSAGE = 'Gmail import is not configured. Add GMAIL_
 
 /** The message the browser shows when neither feed source is configured. */
 const ALERTS_FILE_NOT_CONFIGURED_MESSAGE = `No alerts feed is configured. Set JOBTRACKER_ALERTS_URL to the Apps Script web app /exec address, or JOBTRACKER_ALERTS_FILE to a local ${ALERTS_FEED_FILE_NAME}, in .env and restart the server - or import alerts by hand.`;
+
+/** Biggest posting-page request body read; a batch of links is a few kilobytes. */
+const MAX_JOB_PAGE_BODY_BYTES = 16 * 1024;
+
+/**
+ * Read a request body into text. A body over `maxBytes`, or one that breaks
+ * off, comes back as null so the route can answer a validation error.
+ * @param {import('node:http').IncomingMessage} req
+ * @param {number} maxBytes
+ * @returns {Promise<string | null>}
+ */
+function readRequestBody(req, maxBytes) {
+  return new Promise((resolve) => {
+    const chunks = [];
+    let size = 0;
+    let done = false;
+    const finish = (value) => {
+      if (done) return;
+      done = true;
+      resolve(value);
+    };
+    req.on('data', (chunk) => {
+      if (done) return;
+      size += chunk.length;
+      if (size > maxBytes) {
+        finish(null);
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => finish(Buffer.concat(chunks).toString('utf8')));
+    req.on('error', () => finish(null));
+  });
+}
 
 /**
  * @param {import('../router.js').Router} router
@@ -110,6 +150,33 @@ export function registerImportRoutes(router, { config }) {
       }
       throw err;
     }
+  });
+
+  router.add('POST', '/api/imports/job-pages', async (ctx) => {
+    const raw = await readRequestBody(ctx.req, MAX_JOB_PAGE_BODY_BYTES);
+    let body = null;
+    try {
+      body = raw === null ? null : JSON.parse(raw);
+    } catch {
+      body = null;
+    }
+    const urls = body !== null && typeof body === 'object' && Array.isArray(body.urls) ? body.urls : null;
+    if (urls === null) {
+      throw new AppError(
+        'VALIDATION_ERROR',
+        'POST /api/imports/job-pages expects a JSON body of the shape { "urls": ["https://example.com/job/1"] }.',
+        { status: 400, field: 'urls' },
+      );
+    }
+    if (urls.length > MAX_BATCH_URLS) {
+      throw new AppError(
+        'VALIDATION_ERROR',
+        `At most ${MAX_BATCH_URLS} posting links are read in one request.`,
+        { status: 400, field: 'urls' },
+      );
+    }
+    const results = await ingestJobPages(urls);
+    sendJson(ctx.res, 200, { results });
   });
 }
 

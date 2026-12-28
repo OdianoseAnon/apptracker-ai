@@ -69,6 +69,13 @@ export function annualSalaryOf(text) {
 }
 
 /**
+ * The ceiling the Salary select stops at: the brackets end at $200K and nothing
+ * a job page states is kept as a bound above it, so one odd figure cannot
+ * stretch a filter bracket.
+ */
+export const MAX_SALARY_BOUND = 200_000;
+
+/**
  * The brackets the Salary select offers, capped at $200K: the list ends with
  * "$150K–$200K" and there is no "$200K+" choice. Each bracket is half-open -
  * `min` included, `max` excluded - so a range that ends at $80K never shows up
