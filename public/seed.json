@@ -1,0 +1,208 @@
+{
+  "version": 1,
+  "nextJobId": 9,
+  "nextEventId": 9,
+  "jobs": [
+    {
+      "id": 1,
+      "title": "Careers | Growwise",
+      "company": "growwisemedia.com",
+      "url": "https://growwisemedia.com/careers/",
+      "stage": "saved",
+      "location": "",
+      "salary": "",
+      "notes": "",
+      "source": "brave_bookmarks",
+      "bookmarkedAt": "2026-12-23T02:09:45.456Z",
+      "appliedOn": null,
+      "nextActionOn": null,
+      "createdAt": "2026-12-23T18:17:01.149Z",
+      "updatedAt": "2026-12-23T18:17:01.149Z",
+      "sourceBoard": ""
+    },
+    {
+      "id": 2,
+      "title": "Form submission - Jira",
+      "company": "mitfuturetech.atlassian.net",
+      "url": "https://mitfuturetech.atlassian.net/jira/core/form/355de756-8144-43cf-993b-39f7ccf00fd7",
+      "stage": "saved",
+      "location": "",
+      "salary": "",
+      "notes": "",
+      "source": "brave_bookmarks",
+      "bookmarkedAt": "2026-12-23T17:48:33.244Z",
+      "appliedOn": null,
+      "nextActionOn": null,
+      "createdAt": "2026-12-23T18:17:01.149Z",
+      "updatedAt": "2026-12-23T18:17:01.149Z",
+      "sourceBoard": ""
+    },
+    {
+      "id": 3,
+      "title": "Analytics Engineer - FanDuel Careers",
+      "company": "fanduel.careers",
+      "url": "https://www.fanduel.careers/jobs/fanduel/analytics-engineer-3/?gh_jid=8357302",
+      "stage": "saved",
+      "location": "",
+      "salary": "",
+      "notes": "",
+      "source": "brave_bookmarks",
+      "bookmarkedAt": "2026-12-23T20:42:07.247Z",
+      "appliedOn": null,
+      "nextActionOn": null,
+      "createdAt": "2026-12-23T20:42:22.344Z",
+      "updatedAt": "2026-12-23T20:42:22.344Z",
+      "sourceBoard": ""
+    },
+    {
+      "id": 4,
+      "title": "Strategy Analyst | Carvana Careers",
+      "company": "carvana.com",
+      "url": "https://www.carvana.com/careers/apply?gh_jid=6595292",
+      "stage": "saved",
+      "location": "",
+      "salary": "",
+      "notes": "",
+      "source": "brave_bookmarks",
+      "bookmarkedAt": "2026-12-23T21:02:29.744Z",
+      "appliedOn": null,
+      "nextActionOn": null,
+      "createdAt": "2026-12-23T21:02:35.051Z",
+      "updatedAt": "2026-12-23T21:02:35.051Z",
+      "sourceBoard": ""
+    },
+    {
+      "id": 5,
+      "title": "Applied AI Engineer — Early Career @ Goaly",
+      "company": "jobs.ashbyhq.com",
+      "url": "https://jobs.ashbyhq.com/goaly/ff6ec280-f5c6-4151-8bfd-e75ff8004c89/application",
+      "stage": "saved",
+      "location": "",
+      "salary": "",
+      "notes": "",
+      "source": "brave_bookmarks",
+      "bookmarkedAt": "2026-12-23T21:19:49.265Z",
+      "appliedOn": null,
+      "nextActionOn": null,
+      "createdAt": "2026-12-23T21:21:28.202Z",
+      "updatedAt": "2026-12-23T21:21:28.202Z",
+      "sourceBoard": ""
+    },
+    {
+      "id": 6,
+      "title": "DataAnnotation",
+      "company": "app.dataannotation.tech",
+      "url": "https://app.dataannotation.tech/workers/projects?screen=board",
+      "stage": "saved",
+      "location": "",
+      "salary": "",
+      "notes": "",
+      "source": "brave_bookmarks",
+      "bookmarkedAt": "2026-12-24T04:26:40.128Z",
+      "appliedOn": null,
+      "nextActionOn": null,
+      "createdAt": "2026-12-24T04:26:56.646Z",
+      "updatedAt": "2026-12-24T04:26:56.646Z",
+      "sourceBoard": ""
+    },
+    {
+      "id": 7,
+      "title": "Research Analyst - Ipsos Careers",
+      "company": "ecqf.fa.em2.oraclecloud.com",
+      "url": "https://ecqf.fa.em2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_2001/job/10325/apply/section/1/?source=migratemate.co",
+      "stage": "saved",
+      "location": "",
+      "salary": "",
+      "notes": "",
+      "source": "brave_bookmarks",
+      "bookmarkedAt": "2026-12-24T04:53:29.943Z",
+      "appliedOn": null,
+      "nextActionOn": null,
+      "createdAt": "2026-12-24T16:51:21.895Z",
+      "updatedAt": "2026-12-24T16:51:21.895Z",
+      "sourceBoard": ""
+    },
+    {
+      "id": 8,
+      "title": "Data Scientist - Data Acquisition and Automation - Mortenson External Career Site Careers",
+      "company": "fa-esgu-saasfaprod1.fa.ocs.oraclecloud.com",
+      "url": "https://fa-esgu-saasfaprod1.fa.ocs.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1/job/24737",
+      "stage": "saved",
+      "location": "",
+      "salary": "",
+      "notes": "",
+      "source": "brave_bookmarks",
+      "bookmarkedAt": "2026-12-24T16:51:57.802Z",
+      "appliedOn": null,
+      "nextActionOn": null,
+      "createdAt": "2026-12-24T17:00:41.026Z",
+      "updatedAt": "2026-12-24T17:00:41.026Z",
+      "sourceBoard": ""
+    }
+  ],
+  "events": [
+    {
+      "id": 1,
+      "jobId": 1,
+      "fromStage": null,
+      "toStage": "saved",
+      "changedAt": "2026-12-23T18:17:01.149Z"
+    },
+    {
+      "id": 2,
+      "jobId": 2,
+      "fromStage": null,
+      "toStage": "saved",
+      "changedAt": "2026-12-23T18:17:01.149Z"
+    },
+    {
+      "id": 3,
+      "jobId": 3,
+      "fromStage": null,
+      "toStage": "saved",
+      "changedAt": "2026-12-23T20:42:22.344Z"
+    },
+    {
+      "id": 4,
+      "jobId": 4,
+      "fromStage": null,
+      "toStage": "saved",
+      "changedAt": "2026-12-23T21:02:35.051Z"
+    },
+    {
+      "id": 5,
+      "jobId": 5,
+      "fromStage": null,
+      "toStage": "saved",
+      "changedAt": "2026-12-23T21:21:28.202Z"
+    },
+    {
+      "id": 6,
+      "jobId": 6,
+      "fromStage": null,
+      "toStage": "saved",
+      "changedAt": "2026-12-24T04:26:56.646Z"
+    },
+    {
+      "id": 7,
+      "jobId": 7,
+      "fromStage": null,
+      "toStage": "saved",
+      "changedAt": "2026-12-24T16:51:21.895Z"
+    },
+    {
+      "id": 8,
+      "jobId": 8,
+      "fromStage": null,
+      "toStage": "saved",
+      "changedAt": "2026-12-24T17:00:41.026Z"
+    }
+  ],
+  "lastImport": {
+    "startedAt": "2026-12-24T21:03:32.653Z",
+    "status": "succeeded",
+    "found": 9,
+    "inserted": 0,
+    "skipped": 9
+  }
+}

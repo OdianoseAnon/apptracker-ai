@@ -1,0 +1,256 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  StoreError,
+  coerceData,
+  createJob,
+  emptyData,
+  fromJson,
+  isNewAlert,
+  listJobs,
+  markAlertReviewed,
+  mergeAlerts,
+  mergeBookmarks,
+  toJson,
+  updateJob,
+} from '../public/storage.js';
+
+const T1 = '2026-01-01T10:00:00.000Z';
+const T2 = '2026-01-02T10:00:00.000Z';
+
+/**
+ * @returns {Record<string, any>[]} two parsed alert items, shaped like
+ *   `parseAlertText` returns them (see tests/alertParser.test.js)
+ */
+function sampleItems() {
+  return [
+    {
+      url: 'https://www.linkedin.com/jobs/view/3928123456/',
+      title: 'Data Analyst',
+      company: 'Acme Corp',
+      location: 'New York, NY',
+      salaryText: '$120,000 - $150,000',
+      minYearsExp: 3,
+      isContract: false,
+      contractDurationMonths: null,
+      optCptStatus: 'yes',
+      sponsorshipStatus: 'unlikely',
+      sponsorEvidence: 'We do not sponsor',
+      sourceBoard: 'linkedin',
+      snippet: 'Data Analyst https://www.linkedin.com/jobs/view/3928123456/',
+    },
+    {
+      url: 'https://www.ziprecruiter.com/c/Litware/Job/Reporting-Analyst/-in-Remote',
+      title: 'Reporting Analyst',
+      company: '',
+      location: 'Remote',
+      salaryText: '$45/hr',
+      minYearsExp: 3,
+      isContract: true,
+      contractDurationMonths: 12,
+      optCptStatus: 'yes',
+      sponsorshipStatus: 'likely',
+      sponsorEvidence: 'Visa sponsorship available',
+      sourceBoard: 'ziprecruiter',
+      snippet: '',
+    },
+  ];
+}
+
+test('a first alert import inserts Saved rows tagged email_alert with their parsed fields', () => {
+  const data = emptyData();
+  const run = mergeAlerts(data, { items: sampleItems() }, T1);
+
+  assert.deepEqual(run, {
+    startedAt: T1, status: 'succeeded', found: 2, inserted: 2, skipped: 0, titles: ['Data Analyst', 'Reporting Analyst'],
+  });
+  assert.deepEqual(data.lastAlertImport, run);
+  assert.equal(data.lastImport, null, 'the Brave run record is left alone');
+  assert.equal(data.jobs.length, 2);
+  assert.equal(data.events.length, 2, 'each new job gets its first stage event');
+
+  const [first, second] = data.jobs;
+  assert.equal(first.id, 1);
+  assert.equal(first.title, 'Data Analyst');
+  assert.equal(first.company, 'Acme Corp');
+  assert.equal(first.url, 'https://www.linkedin.com/jobs/view/3928123456/');
+  assert.equal(first.stage, 'saved');
+  assert.equal(first.source, 'email_alert');
+  assert.equal(first.ingestOrigin, 'email_alert');
+  assert.equal(first.alertReviewedAt, null);
+  assert.equal(first.sourceBoard, 'linkedin');
+  assert.equal(first.sourceBoardManual, false);
+  assert.equal(first.location, 'New York, NY');
+  assert.equal(first.salary, '$120,000 - $150,000');
+  assert.equal(first.minYearsExp, 3);
+  assert.equal(first.isContract, false);
+  assert.equal(first.contractDurationMonths, null);
+  assert.equal(first.optCptStatus, 'yes');
+  assert.equal(first.sponsorshipStatus, 'unlikely');
+  assert.equal(first.sponsorEvidence, 'We do not sponsor');
+  assert.equal(first.createdAt, T1);
+  assert.equal(first.updatedAt, T1);
+  assert.equal(isNewAlert(first), true);
+
+  assert.equal(second.company, 'ziprecruiter.com', 'an item with no company falls back to its host');
+  assert.equal(second.isContract, true);
+  assert.equal(second.contractDurationMonths, 12);
+  assert.equal(second.sponsorshipStatus, 'likely');
+  assert.equal(isNewAlert(second), true);
+  assert.equal(data.nextJobId, 3);
+  assert.equal(data.nextEventId, 3);
+});
+
+test('alert imports never overwrite a job that is already tracked', () => {
+  const data = emptyData();
+  const manual = createJob(data, {
+    title: 'Data Analyst', url: 'https://www.linkedin.com/jobs/view/3928123456/', stage: 'applied', notes: 'called back',
+  }, T1);
+  updateJob(data, manual.id, { sourceBoard: 'other', customBoardName: 'Acme Jobs Board' }, T1);
+  const before = { ...data.jobs[0] };
+
+  const run = mergeAlerts(data, { items: sampleItems() }, T2);
+  assert.equal(run.inserted, 1, 'only the second URL is new');
+  assert.equal(run.skipped, 1);
+  assert.equal(run.found, 2);
+
+  const kept = data.jobs.find((job) => job.id === manual.id);
+  assert.deepEqual(kept, before, 'stage, notes, board and timestamps of the existing job stay untouched');
+  assert.equal(kept.source, 'manual');
+  assert.equal(kept.ingestOrigin, '');
+  assert.equal(isNewAlert(kept), false);
+});
+
+test('importing the same alert again changes nothing and records the empty run', () => {
+  const data = emptyData();
+  const snapshot = { items: sampleItems() };
+  mergeAlerts(data, snapshot, T1);
+  const jobsBefore = JSON.parse(JSON.stringify(data.jobs));
+  const eventsBefore = JSON.parse(JSON.stringify(data.events));
+
+  const run = mergeAlerts(data, snapshot, T2);
+  assert.deepEqual(run, { startedAt: T2, status: 'succeeded', found: 2, inserted: 0, skipped: 2, titles: [] });
+  assert.deepEqual(data.jobs, jobsBefore);
+  assert.deepEqual(data.events, eventsBefore);
+  assert.equal(data.lastAlertImport.startedAt, T2);
+});
+
+test('reviewing an alert job clears its highlight without touching updatedAt', () => {
+  const data = emptyData();
+  mergeAlerts(data, { items: sampleItems() }, T1);
+  const [first] = data.jobs;
+
+  assert.equal(markAlertReviewed(data, first.id, T2), true);
+  assert.equal(first.alertReviewedAt, T2);
+  assert.equal(first.updatedAt, T1, 'reading a lead is not editing it');
+  assert.equal(isNewAlert(first), false);
+  assert.equal(markAlertReviewed(data, first.id, T2), false, 'a second look changes nothing');
+  assert.equal(markAlertReviewed(data, 999, T2), false);
+
+  const manual = createJob(data, { title: 'Plain manual job' }, T2);
+  assert.equal(markAlertReviewed(data, manual.id, T2), false, 'only alert jobs carry the flag');
+  assert.equal(manual.alertReviewedAt, null);
+});
+
+test('the source filter narrows the list to one provenance and refuses unknown sources', () => {
+  const data = emptyData();
+  mergeAlerts(data, { items: sampleItems() }, T1);
+  createJob(data, { title: 'Manual job' }, T1);
+  mergeBookmarks(data, {
+    items: [{ title: 'Bookmarked job', url: 'https://acme.example/careers/1', board: '' }],
+    boards: [],
+  }, T1);
+
+  assert.deepEqual(listJobs(data, { source: 'email_alert' }).map((job) => job.title).sort(), [
+    'Data Analyst', 'Reporting Analyst',
+  ]);
+  assert.deepEqual(listJobs(data, { source: 'brave_bookmarks' }).map((job) => job.title), ['Bookmarked job']);
+  assert.deepEqual(listJobs(data, { source: 'manual' }).map((job) => job.title), ['Manual job']);
+  assert.equal(listJobs(data, { source: '' }).length, 4);
+  assert.equal(listJobs(data, { source: 'email_alert,manual' }).length, 3, 'a comma list works like the other filters');
+
+  assert.throws(() => listJobs(data, { source: 'magic' }), (error) => {
+    assert.ok(error instanceof StoreError);
+    assert.equal(error.code, 'VALIDATION_ERROR');
+    assert.equal(error.field, 'source');
+    return true;
+  });
+});
+
+test('alert provenance survives coercion and a JSON backup round trip', () => {
+  const data = emptyData();
+  mergeAlerts(data, { items: sampleItems() }, T1);
+  markAlertReviewed(data, 1, T2);
+
+  const back = fromJson(toJson(data));
+  assert.deepEqual(back, data);
+  assert.equal(back.jobs[0].ingestOrigin, 'email_alert');
+  assert.equal(back.jobs[0].alertReviewedAt, T2);
+  assert.equal(back.jobs[1].alertReviewedAt, null);
+  assert.deepEqual(back.lastAlertImport, data.lastAlertImport);
+
+  const odd = coerceData({
+    jobs: [{ id: 1, title: 'Odd', ingestOrigin: 'magic', alertReviewedAt: 7 }],
+    lastAlertImport: { startedAt: T1, found: 3, inserted: 'x' },
+  });
+  assert.equal(odd.jobs[0].ingestOrigin, '');
+  assert.equal(odd.jobs[0].alertReviewedAt, null);
+  assert.deepEqual(odd.lastAlertImport, { startedAt: T1, status: 'succeeded', found: 3, inserted: 0, skipped: 0, titles: [] });
+});
+
+test('an alert snapshot without items is an empty run, not an error', () => {
+  const data = emptyData();
+  const run = mergeAlerts(data, { items: [] }, T1);
+  assert.deepEqual(run, { startedAt: T1, status: 'succeeded', found: 0, inserted: 0, skipped: 0, titles: [] });
+  assert.deepEqual(mergeAlerts(data, null, T1), run);
+  assert.equal(data.jobs.length, 0);
+});
+
+test('an alert item with no usable URL or unusable values is coerced, not trusted', () => {
+  const data = emptyData();
+  const run = mergeAlerts(data, {
+    items: [
+      null,
+      { url: 'javascript:alert(1)', title: 'Bad URL' },
+      {
+        url: 'https://acme.example/careers/9',
+        title: '  ',
+        minYearsExp: 99,
+        isContract: 'yes',
+        contractDurationMonths: 0,
+        optCptStatus: 'maybe',
+        sponsorshipStatus: 'sometimes',
+        sponsorEvidence: 42,
+      },
+    ],
+  }, T1);
+
+  assert.equal(run.inserted, 1);
+  assert.equal(run.skipped, 2);
+  const [job] = data.jobs;
+  assert.equal(job.title, 'acme.example', 'no title falls back to the host-derived company');
+  assert.equal(job.minYearsExp, null);
+  assert.equal(job.isContract, false);
+  assert.equal(job.contractDurationMonths, null);
+  assert.equal(job.optCptStatus, 'unknown');
+  assert.equal(job.sponsorshipStatus, 'unknown');
+  assert.equal(job.sponsorEvidence, '');
+  assert.equal(job.source, 'email_alert');
+});
+
+test('an alert item titled with an [image: …] caption is skipped, never saved as a job', () => {
+  const data = emptyData();
+  const run = mergeAlerts(data, {
+    items: [
+      { url: 'https://jobright.ai/jobs/info/6b2bd3703e6a59afa76c96f4', title: '[image: Jobright.ai Job Icon]' },
+      { url: 'https://www.linkedin.com/jobs/view/3928123456/', title: 'Photo [image: logo]', company: 'Acme' },
+      { url: 'https://www.linkedin.com/jobs/view/3928123457/', title: 'Data Analyst', company: 'Acme' },
+    ],
+  }, T1);
+
+  assert.equal(run.inserted, 1, 'only the row that names a role is stored');
+  assert.equal(run.skipped, 2);
+  assert.deepEqual(run.titles, ['Data Analyst']);
+  assert.deepEqual(data.jobs.map((job) => job.title), ['Data Analyst']);
+  assert.equal(data.jobs.some((job) => /\[image:/i.test(job.title)), false, 'no stored row is named after an icon');
+});

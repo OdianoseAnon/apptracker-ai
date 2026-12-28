@@ -1,0 +1,10 @@
+data/
+node_modules/
+*.log
+.env
+
+# Scratch folder: the throwaway Edge profile used to look at the page by hand.
+tmp-edge-profile/
+
+# Local decision log: stays on this machine and never reaches GitHub.
+docs/phase3-decisions.md

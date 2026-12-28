@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Job Tracker</title>
+  <script>
+    (function () {
+      var theme = 'light';
+      try {
+        var stored = window.localStorage.getItem('appTracker.theme');
+        if (stored === 'light' || stored === 'dark') theme = stored;
+      } catch (error) {
+        theme = 'light';
+      }
+      document.documentElement.setAttribute('data-theme', theme);
+    }());
+  </script>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="app-header">
+    <h1>Job Tracker</h1>
+    <button type="button" id="add-job" class="button primary">+ Add job</button>
+    <button type="button" id="menu-toggle" class="button menu-toggle" aria-expanded="false" aria-controls="menu-drawer">☰ Menu</button>
+    <p id="last-import" class="last-import" aria-live="polite" hidden></p>
+    <div id="menu-drawer" class="menu-drawer" role="group" aria-label="Menu" hidden>
+      <button type="button" id="import-brave" class="button">Import from Brave</button>
+      <button type="button" id="pull-gmail" class="button">Pull Alerts</button>
+      <button type="button" id="export-json" class="button">Export JSON</button>
+      <button type="button" id="export-csv" class="button">Export CSV</button>
+      <button type="button" id="import-json" class="button">Import JSON</button>
+      <input type="file" id="import-file" accept="application/json,.json" hidden>
+      <button type="button" id="archive-toggle" class="button archive-toggle" aria-pressed="false">Archive</button>
+      <button type="button" id="theme-toggle" class="button theme-toggle" aria-pressed="false">Dark mode</button>
+      <button type="button" id="wipe-all" class="button danger">Delete all data</button>
+    </div>
+  </header>
+  <div id="banner" class="banner" role="status" hidden></div>
+  <main class="layout" id="layout" data-view="cards">
+    <section class="list-pane" aria-label="Jobs">
+      <section class="boards" id="boards-panel" aria-label="Boards" hidden>
+        <h2 class="boards-title">Boards</h2>
+        <ul id="boards-list" class="boards-list" role="list"></ul>
+      </section>
+      <div class="view-bar" role="group" aria-label="View">
+        <button type="button" id="view-cards" class="button view-button" aria-pressed="true">Cards</button>
+        <button type="button" id="view-table" class="button view-button" aria-pressed="false">Table</button>
+        <div id="columns-menu" class="columns-menu">
+          <button type="button" id="columns-toggle" class="button columns-toggle" aria-expanded="false" aria-controls="column-toggles" hidden>Columns</button>
+          <div id="column-toggles" class="column-toggles" role="group" aria-label="Columns" hidden></div>
+        </div>
+        <span id="archive-badge" class="badge archive-badge" hidden>Archive</span>
+        <button type="button" id="archive-exit" class="button archive-exit" hidden>Back to active</button>
+      </div>
+      <div class="filters" role="group" aria-label="Filters">
+        <input type="search" id="search" class="search" placeholder="Search jobs…" aria-label="Search jobs" autocomplete="off">
+        <label for="stage-filter" class="filter-label">Stage</label>
+        <select id="stage-filter"></select>
+        <label for="board-filter" class="filter-label">Board</label>
+        <select id="board-filter"></select>
+        <label for="location-filter" class="filter-label">Location</label>
+        <input type="text" id="location-filter" class="location-filter" list="us-locations" placeholder="City, ST or Remote" autocomplete="off">
+        <datalist id="us-locations"></datalist>
+        <label for="salary-range" class="filter-label">Salary</label>
+        <select id="salary-range"></select>
+        <label for="optcpt-filter" class="filter-label">OPT/CPT</label>
+        <select id="optcpt-filter">
+          <option value="">All</option>
+          <option value="yes">Accepts OPT/CPT</option>
+          <option value="no">No OPT/CPT</option>
+          <option value="unknown">Unknown</option>
+        </select>
+        <label for="sort-select" class="filter-label">Sort</label>
+        <select id="sort-select"></select>
+        <button type="button" id="more-filters" class="button filter-more" aria-expanded="false" aria-controls="more-filters-panel">More filters</button>
+      </div>
+      <div class="filters filters-more" id="more-filters-panel" role="group" aria-label="More filters" hidden>
+        <label for="source-filter" class="filter-label">Source</label>
+        <select id="source-filter">
+          <option value="">All</option>
+          <option value="email_alert">Email alerts</option>
+          <option value="brave_bookmarks">Brave bookmarks</option>
+          <option value="manual">Manual</option>
+        </select>
+        <label for="posted-within" class="filter-label">Posted within</label>
+        <select id="posted-within">
+          <option value="">All</option>
+          <option value="1">24h (≤1d)</option>
+          <option value="3">3 days</option>
+          <option value="7">7 days</option>
+          <option value="14">14 days</option>
+          <option value="30">30 days</option>
+        </select>
+        <label for="deadline-filter" class="filter-label">Deadline</label>
+        <select id="deadline-filter">
+          <option value="">All</option>
+          <option value="upcoming">Upcoming only</option>
+          <option value="due7">Due in ≤7d</option>
+          <option value="has">Has deadline</option>
+        </select>
+        <label for="sponsorship-filter" class="filter-label">Sponsors</label>
+        <select id="sponsorship-filter">
+          <option value="">All</option>
+          <option value="confirmed,likely">Confirmed / likely</option>
+          <option value="unknown">Unknown</option>
+          <option value="unlikely">Unlikely</option>
+        </select>
+        <label for="has-salary" class="filter-check"><input type="checkbox" id="has-salary"> Has salary</label>
+        <label for="contract-only" class="filter-check"><input type="checkbox" id="contract-only"> 1-Yr Contract</label>
+      </div>
+      <p id="list-loading" class="loading" hidden>Loading…</p>
+      <ul id="jobs-list" class="jobs" role="list"></ul>
+      <div id="list-empty" class="empty" hidden></div>
+      <section id="table-view" class="table-view" aria-label="Jobs table" hidden>
+        <div id="table-wrap">
+          <table id="jobs-table">
+            <thead id="jobs-table-head"></thead>
+            <tbody id="jobs-table-body"></tbody>
+          </table>
+        </div>
+        <div id="table-empty" class="empty" hidden></div>
+      </section>
+    </section>
+    <div id="pane-splitter" class="splitter" role="separator" aria-orientation="vertical" aria-label="Resize list and details" aria-valuemin="20" aria-valuemax="80" aria-valuenow="34" tabindex="0"></div>
+    <section class="detail-pane is-collapsed" id="detail-pane" aria-label="Job details"></section>
+  </main>
+  <dialog id="alerts-dialog" class="alerts-dialog" aria-labelledby="alerts-title">
+    <h2 id="alerts-title" class="alerts-title">Import job alerts manually</h2>
+    <p class="alerts-hint"><strong>Pull Alerts</strong> in the header fetches job alerts automatically. Use this dialog when you would rather paste the text of a job-alert email, choose downloaded .eml files or load an apptracker-alerts.json feed. Links that are already tracked or were seen before are skipped, and nothing is sent anywhere.</p>
+    <label for="alerts-text" class="filter-label">Alert text</label>
+    <textarea id="alerts-text" class="alerts-text" rows="8" spellcheck="false" placeholder="Paste a LinkedIn, ZipRecruiter, MigrateMate or RealAnalystJobs alert here…"></textarea>
+    <label for="alerts-file" class="filter-label">Or .eml files / alerts feed (.json)</label>
+    <input type="file" id="alerts-file" accept=".eml,message/rfc822,.json,application/json" multiple>
+    <div class="alerts-actions">
+      <button type="button" id="alerts-gmail" class="button">Pull from Gmail</button>
+      <button type="button" id="alerts-submit" class="button primary">Import</button>
+      <button type="button" id="alerts-reset-seen" class="button">Reset seen history</button>
+      <button type="button" id="alerts-cancel" class="button">Cancel</button>
+    </div>
+  </dialog>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
+

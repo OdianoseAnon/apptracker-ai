@@ -1,0 +1,573 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const JS = fs.readFileSync(path.join(HERE, '..', 'public', 'app.js'), 'utf8');
+const CSS = fs.readFileSync(path.join(HERE, '..', 'public', 'styles.css'), 'utf8');
+
+/**
+ * Pull several top-level functions out of public/app.js together, so a helper
+ * can reach the helper it calls, and return the real things.
+ * @param {string[]} names
+ * @returns {Record<string, Function>}
+ */
+function extractAll(names) {
+  const sources = names.map((name) => {
+    const start = JS.indexOf(`function ${name}(`);
+    assert.ok(start >= 0, `app.js must define ${name}`);
+    const end = JS.indexOf('\n}', start);
+    assert.ok(end > start, `${name} must end with a closing brace on its own line`);
+    return JS.slice(start, end + 2);
+  });
+  return new Function(`${sources.join('\n\n')}\nreturn { ${names.join(', ')} };`)();
+}
+
+/**
+ * Pull a top-level function out of public/app.js and return the real thing, so
+ * the browser guard can be exercised without a DOM.
+ * @param {string} name
+ * @returns {Function}
+ */
+function extract(name) {
+  return extractAll([name])[name];
+}
+
+test('boardOf returns a label only when the API actually sent one', () => {
+  const boardOf = extract('boardOf');
+  assert.equal(boardOf({ sourceBoard: 'LinkedIn' }), 'LinkedIn');
+  assert.equal(boardOf({ sourceBoard: '' }), '');
+  assert.equal(boardOf({}), '');
+  assert.equal(boardOf({ sourceBoard: null }), '');
+  assert.equal(boardOf({ sourceBoard: 0 }), '');
+});
+
+test('the Board badge and the Board detail row are drawn only for a job that has a board', () => {
+  assert.ok(JS.includes('function boardOf(job)'));
+  assert.ok(JS.includes('const board = boardOf(job);'));
+  assert.ok(JS.includes("if (board !== '') line2.appendChild(boardBadge(board));"));
+  assert.ok(JS.includes("if (board !== '') addRow(meta, 'Board', boardValue(job, board));"));
+  assert.ok(!JS.includes('boardBadge(job.sourceBoard)'), 'no badge straight from the raw field');
+  assert.ok(!JS.includes("addTextRow(meta, 'Board', job.sourceBoard)"), 'no blank Board row');
+});
+
+test('boardPresetsOf tolerates a payload without presets', () => {
+  const boardPresetsOf = extract('boardPresetsOf');
+  assert.deepEqual(boardPresetsOf({ boardPresets: [{ key: 'linkedin', label: 'linkedin' }] }), [
+    { key: 'linkedin', label: 'linkedin' },
+  ]);
+  assert.deepEqual(boardPresetsOf({}), []);
+  assert.deepEqual(boardPresetsOf(null), []);
+  assert.deepEqual(boardPresetsOf({ boardPresets: 'nope' }), []);
+});
+
+test('boardUrlOf only returns a real http or https link', () => {
+  const boardUrlOf = extract('boardUrlOf');
+  assert.equal(boardUrlOf({ sourceBoardUrl: 'https://boards.acme.example/jobs' }), 'https://boards.acme.example/jobs');
+  assert.equal(boardUrlOf({ sourceBoardUrl: '  http://jobs.example/board  ' }), 'http://jobs.example/board');
+  assert.equal(boardUrlOf({ sourceBoardUrl: 'javascript:alert(1)' }), '');
+  assert.equal(boardUrlOf({ sourceBoardUrl: 'not a url' }), '');
+  assert.equal(boardUrlOf({ sourceBoardUrl: 7 }), '');
+  assert.equal(boardUrlOf({}), '');
+  assert.equal(boardUrlOf(null), '');
+});
+
+test('boardChoiceFromJob rebuilds the dropdown value from the manual flag', () => {
+  const boardChoiceFromJob = extract('boardChoiceFromJob');
+  const presets = [
+    { key: 'linkedin', label: 'linkedin' },
+    { key: 'other', label: 'other' },
+  ];
+  assert.equal(boardChoiceFromJob({ sourceBoard: 'linkedin', sourceBoardManual: false }, presets), '',
+    'an automatically attributed board is never shown as a manual choice');
+  assert.equal(boardChoiceFromJob({ sourceBoard: 'LinkedIn', sourceBoardManual: true }, presets), 'linkedin');
+  assert.equal(boardChoiceFromJob({ sourceBoard: 'Acme Jobs Board', sourceBoardManual: true }, presets), 'other');
+  assert.equal(boardChoiceFromJob({ sourceBoard: '', sourceBoardManual: true }, presets), 'other',
+    'a manual flag with no label falls back to the custom inputs');
+  assert.equal(boardChoiceFromJob(null, presets), '');
+});
+
+test('boardPayload sends the board only when the board part of the draft changed', () => {
+  const boardPayload = extract('boardPayload');
+  const draft = { boardChoice: '', boardName: '', boardUrl: '' };
+  const same = { boardChoice: '', boardName: '', boardUrl: '' };
+  assert.deepEqual(boardPayload(draft, same), {}, 'a notes-only save sends no board field');
+
+  assert.deepEqual(
+    boardPayload({ ...draft, boardChoice: 'linkedin' }, same),
+    { sourceBoard: 'linkedin' },
+  );
+  assert.deepEqual(
+    boardPayload({ boardChoice: 'other', boardName: 'Acme Jobs Board', boardUrl: ' https://acme.example/jobs ' }, same),
+    { sourceBoard: 'other', customBoardName: 'Acme Jobs Board', customBoardUrl: 'https://acme.example/jobs' },
+  );
+  assert.deepEqual(
+    boardPayload({ ...draft, boardChoice: '' }, { boardChoice: 'linkedin', boardName: '', boardUrl: '' }),
+    { sourceBoard: '' },
+    'choosing No board on a manual job clears it',
+  );
+  assert.deepEqual(
+    boardPayload({ boardChoice: 'linkedin', boardName: '', boardUrl: '' }, { boardChoice: 'linkedin', boardName: '', boardUrl: '' }),
+    {},
+    'a preset left as it was is not sent again',
+  );
+});
+
+test('a successful read clears the error banner that read raised', () => {
+  assert.ok(JS.includes('state.banner = { text, kind, source, action };'));
+  for (const source of ['jobs', 'detail']) {
+    assert.ok(JS.includes(`clearErrorBanner('${source}')`), `${source} success must clear its own error`);
+  }
+  for (const source of ['jobs', 'detail', 'storage']) {
+    assert.ok(JS.includes(`reportError(error, '${source}')`), `${source} failure must tag the banner`);
+  }
+  assert.ok(JS.includes('function clearErrorBanner(source = null)'));
+  assert.ok(JS.includes('if (state.banner === null || state.banner.kind !== \'error\') return;'),
+    'an info banner (for example "Imported 3 new jobs") is never cleared by this helper');
+});
+
+test('index.html carries the view toggle, the new filters and the table shell', () => {
+  const html = fs.readFileSync(path.join(HERE, '..', 'public', 'index.html'), 'utf8');
+  for (const id of [
+    'view-cards', 'view-table', 'column-toggles', 'sponsorship-filter', 'optcpt-filter',
+    'has-salary', 'contract-only', 'table-view', 'table-wrap', 'jobs-table',
+    'jobs-table-head', 'jobs-table-body', 'table-empty',
+    'layout', 'pane-splitter', 'detail-pane',
+  ]) {
+    assert.ok(html.includes(`id="${id}"`), `index.html must define id="${id}"`);
+  }
+  for (const text of ['Cards', 'Table', '1-Yr Contract', 'Has salary']) {
+    assert.ok(html.includes(text), `index.html must carry the label "${text}"`);
+  }
+  assert.match(html, /<button type="button" id="view-cards" class="button view-button" aria-pressed="true">Cards<\/button>/);
+  assert.match(html, /<button type="button" id="view-table" class="button view-button" aria-pressed="false">Table<\/button>/);
+  assert.match(html, /<main class="layout" id="layout" data-view="cards">/);
+  assert.match(
+    html,
+    /<div id="pane-splitter" class="splitter" role="separator" aria-orientation="vertical" aria-label="Resize list and details" aria-valuemin="20" aria-valuemax="80" aria-valuenow="34" tabindex="0"><\/div>/,
+  );
+});
+
+test('Table mode takes the full viewport and the splitter belongs to Cards mode', () => {
+  assert.match(CSS, /\.layout\[data-view="table"\] \{\s*grid-template-columns: minmax\(0, 1fr\);\s*\}/);
+  assert.match(CSS, /\.layout\[data-view="table"\] \.splitter \{\s*display: none;\s*\}/);
+  assert.match(CSS, /\.layout\[data-view="table"\] \.detail-pane \{\s*position: fixed;/);
+  assert.match(CSS, /\.layout\[data-view="table"\] \.detail-pane\.is-collapsed \{\s*display: none;\s*\}/);
+  assert.match(CSS, /\.splitter \{[^}]*cursor: col-resize;/);
+  assert.match(CSS, /#jobs-table \{\s*border-collapse: separate;\s*border-spacing: 0;\s*table-layout: fixed;/);
+  assert.match(CSS, /\.col-resizer \{[^}]*cursor: col-resize;/);
+  assert.match(CSS, /\.cell-title \{(?:[^}]*\n)*?[^}]*text-overflow: ellipsis;/);
+});
+
+test('app.js keeps Table rows whole: the sheet gets the row, details slide in on request', () => {
+  assert.ok(JS.includes('function detailVisible()'));
+  assert.ok(JS.includes("if (state.view === 'table') return state.inspectorOpen;"));
+  assert.ok(JS.includes('dom.layout.dataset.view = state.view;'));
+  assert.ok(JS.includes("if (next === 'table') state.inspectorOpen = false;"));
+  assert.ok(JS.includes('function closeInspector()'));
+  assert.ok(JS.includes('function inspectorBar()'));
+  assert.ok(JS.includes("text: 'Inspect',"), 'each row carries a quick Inspect action');
+  assert.ok(JS.includes("className: 'inspector-bar'"));
+  assert.ok(!JS.includes('innerHTML'), 'the inspector is built with el(), never HTML strings');
+
+  const titleCell = JS.slice(JS.indexOf('function titleCell(job)'), JS.indexOf('function jobLinkCell(job)'));
+  assert.ok(titleCell.includes('cell-title-wrap'));
+  assert.ok(titleCell.includes('cell-inspect'));
+  assert.ok(titleCell.includes('selectJob(job.id, { focusHeading: true })'), 'Inspect opens the detail for that job');
+  assert.ok(titleCell.includes('button.title = job.url !== null ? job.url : job.title;'), 'the clipped title keeps its tooltip');
+});
+
+test('the pane split and the column widths each persist under their own key', () => {
+  assert.ok(JS.includes("const SPLIT_KEY = 'appTracker.splitRatio';"));
+  assert.ok(JS.includes("const COL_WIDTHS_KEY = 'appTracker.colWidths';"));
+  assert.ok(JS.includes("dom.layout.style.setProperty('--split-list'"));
+  assert.ok(JS.includes("dom.layout.style.setProperty('--split-detail'"));
+  assert.ok(JS.includes('dom.splitter.setAttribute(\'aria-valuenow\''));
+  assert.ok(JS.includes('dom.table.style.width = `${total}px`;'));
+  assert.ok(JS.includes('dom.table.insertBefore(group, dom.tableHead);'));
+  for (const name of [
+    'columnWidthOf', 'applyColumnWidths', 'renderColumnGroup', 'columnResizer',
+    'applySplitRatio', 'nudgeSplit', 'wireSplitter', 'readSplitRatio', 'saveSplitRatio',
+    'readColWidths', 'saveColWidths', 'parseColWidths', 'parseSplitRatio', 'clampColumnWidth',
+  ]) {
+    assert.ok(JS.includes(`function ${name}(`), `app.js must define ${name}`);
+  }
+  for (const call of [
+    'th.appendChild(columnResizer(column));',
+    'state.colWidths = readColWidths();',
+    'state.splitRatio = readSplitRatio();',
+    'wireSplitter();',
+    'applySplitRatio();',
+  ]) {
+    assert.ok(JS.includes(call), `app.js must run ${call}`);
+  }
+});
+
+test('parseColWidths keeps only usable pixel widths and clamps them', () => {
+  const { parseColWidths, clampColumnWidth } = extractAll(['parseColWidths', 'clampColumnWidth']);
+  assert.deepEqual(parseColWidths(null), {});
+  assert.deepEqual(parseColWidths(''), {});
+  assert.deepEqual(parseColWidths('not json'), {});
+  assert.deepEqual(parseColWidths('[]'), {});
+  assert.deepEqual(parseColWidths('42'), {});
+  assert.deepEqual(parseColWidths('{"title":"wide","board":null,"stage":true}'), {});
+  assert.deepEqual(parseColWidths('{"title":320,"board":12,"salary":4000,"location":"x"}'), {
+    title: 320,
+    board: 64,
+    salary: 900,
+  });
+  assert.equal(clampColumnWidth('nope'), 64);
+  assert.equal(clampColumnWidth(300.4), 300);
+  assert.equal(clampColumnWidth(Number.NaN), 64);
+});
+
+test('parseSplitRatio falls back to 0.34 and stays inside 0.2-0.8', () => {
+  const parseSplitRatio = extract('parseSplitRatio');
+  assert.equal(parseSplitRatio(null), 0.34);
+  assert.equal(parseSplitRatio(''), 0.34);
+  assert.equal(parseSplitRatio('   '), 0.34);
+  assert.equal(parseSplitRatio('wide'), 0.34);
+  assert.equal(parseSplitRatio('0.5'), 0.5);
+  assert.equal(parseSplitRatio('0.01'), 0.2);
+  assert.equal(parseSplitRatio('-1'), 0.2);
+  assert.equal(parseSplitRatio('5'), 0.8);
+  assert.equal(parseSplitRatio('0.42000000000000004'), 0.42, 'float noise never reaches localStorage');
+  assert.equal(parseSplitRatio('0.563456'), 0.5635, 'drags keep four decimals of precision');
+});
+
+test('app.js builds the Job Board select, the custom board inputs and the table controls', () => {
+  for (const id of ['f-boardChoice', 'f-minYears', 'f-isContract', 'f-responsibilities']) {
+    assert.ok(JS.includes(id), `app.js must build ${id}`);
+  }
+  for (const call of [
+    "inputField('boardName', 'Custom board name', 'text', 80, false)",
+    "inputField('boardUrl', 'Custom board link', 'url', 2000, false)",
+    "inputField('contractMonths', 'Contract length (months)', 'number', 0, false)",
+    "selectField('optCpt', 'OPT/CPT', OPT_CPT_OPTIONS)",
+    "selectField('sponsorship', 'Sponsorship', SPONSORSHIP_OPTIONS)",
+    "inputField('sponsorEvidence', 'Sponsor evidence', 'text', 240, false)",
+  ]) {
+    assert.ok(JS.includes(call), `app.js must build ${call}`);
+  }
+  assert.ok(JS.includes("const VIEW_KEY = 'appTracker.view';"));
+  assert.ok(JS.includes("const HIDDEN_COLUMNS_KEY = 'appTracker.hiddenColumns';"));
+  assert.ok(JS.includes('state.meta.tableColumns'), 'the table headers come from the column list');
+  assert.ok(JS.includes("if (columnId === 'title') return 'title_asc';"));
+  assert.ok(JS.includes("if (columnId === 'salary') return state.filters.sort === 'salary_asc' ? 'salary_asc' : 'salary_desc';"));
+  assert.ok(JS.includes("if (columnId === 'sponsors') return state.filters.sort === 'sponsorship_asc' ? 'sponsorship_asc' : 'sponsorship_desc';"));
+  assert.ok(JS.includes('state.filters.sponsorship = dom.sponsorshipFilter.value;'));
+  assert.ok(JS.includes('state.filters.optCpt = dom.optCptFilter.value;'));
+  assert.ok(JS.includes('state.filters.hasSalary = dom.hasSalary.checked;'));
+  assert.ok(JS.includes("state.filters.contractDuration = dom.contractOnly.checked ? '12' : '';"));
+  assert.ok(JS.includes('applyCellPatch(job.id, { sourceBoard: value });'));
+  assert.ok(JS.includes('applyCellPatch(job.id, { isContract: true, contractDurationMonths: 12 });'));
+});
+
+test('app.js keeps the jobs in browser storage and asks the server only for bookmarks', () => {
+  for (const route of ['/api/jobs', '/api/boards', '/api/meta', '/api/imports?']) {
+    assert.equal(JS.includes(route), false, `app.js must not call ${route} any more`);
+  }
+  assert.ok(JS.includes("from './storage.js'"));
+  assert.ok(JS.includes("getJson('/api/imports/brave')"));
+  assert.ok(JS.includes('saveData(window.localStorage, state.data)'), 'every write goes through persist()');
+  assert.ok(JS.includes('downloadFile(`jobtracker-${todayLocalDate()}.csv`'), 'the CSV export is a browser download');
+  assert.ok(JS.includes('clearData(window.localStorage)'), 'the wipe button clears browser storage');
+});
+
+test('index.html and app.js wire the manual alert dialog, the Source filter and the new-row highlight', () => {
+  const html = fs.readFileSync(path.join(HERE, '..', 'public', 'index.html'), 'utf8');
+  for (const id of [
+    'source-filter', 'alerts-dialog', 'alerts-text', 'alerts-file',
+    'alerts-submit', 'alerts-gmail', 'alerts-cancel', 'alerts-reset-seen',
+  ]) {
+    assert.ok(html.includes(`id="${id}"`), `index.html must define id="${id}"`);
+  }
+  for (const value of ['email_alert', 'brave_bookmarks', 'manual']) {
+    assert.ok(html.includes(`<option value="${value}">`), `the Source filter must offer ${value}`);
+  }
+  assert.equal(html.includes('id="import-alerts"'), false,
+    'the separate Import Alerts header button is gone; Pull Alerts is the one alert button');
+  assert.match(html, /<input type="file" id="alerts-file" accept="\.eml,message\/rfc822,\.json,application\/json" multiple>/);
+  assert.match(html, /<button type="button" id="alerts-reset-seen" class="button">Reset seen history<\/button>/);
+
+  assert.ok(JS.includes("from './src/domain/alertParser.js'"), 'the browser shares the alert parser');
+  assert.ok(JS.includes("from './src/domain/emailMessage.js'"), 'the browser shares the .eml reader');
+  for (const call of [
+    'parseAlertText(message.text, { from: message.from, subject: message.subject, date: message.date })',
+    'parseEmailMessage(raw)',
+    'mergeAlerts(state.data, { items })',
+    'markAlertReviewed(state.data, id)',
+    "dom.sourceFilter.addEventListener('change'",
+    'state.filters.source = dom.sourceFilter.value;',
+    "getJson('/api/imports/gmail')",
+    'openAlertsDialog',
+    'closeAlertsDialog',
+  ]) {
+    assert.ok(JS.includes(call), `app.js must contain ${call}`);
+  }
+  assert.ok(JS.includes('if (isNewAlert(job)) row.classList.add(\'is-new-alert\');'));
+  assert.ok(JS.includes('if (isNewAlert(job)) item.classList.add(\'is-new-alert\');'));
+  assert.ok(JS.includes("text: 'New alert'"), 'a fresh alert row carries a badge');
+  assert.ok(JS.includes('SOURCE_LABELS[job.source] ?? job.source'), 'the detail pane shows the Source label');
+  assert.ok(CSS.includes('.job-row.is-new-alert button.row'));
+  assert.ok(CSS.includes('#jobs-table tbody tr.is-new-alert td'));
+  assert.ok(CSS.includes('.badge-new-alert'));
+  assert.ok(CSS.includes('.alerts-dialog'));
+});
+
+test('index.html and app.js wire the Posted/Deadline columns, filters and the one-click Pull Alerts button', () => {
+  const html = fs.readFileSync(path.join(HERE, '..', 'public', 'index.html'), 'utf8');
+  for (const id of ['pull-gmail', 'posted-within', 'deadline-filter']) {
+    assert.ok(html.includes(`id="${id}"`), `index.html must define id="${id}"`);
+  }
+  assert.match(html, /<button type="button" id="pull-gmail" class="button">Pull Alerts<\/button>/);
+  for (const label of ['24h (≤1d)', '3 days', '7 days', '14 days', '30 days', 'Upcoming only', 'Due in ≤7d', 'Has deadline']) {
+    assert.ok(html.includes(label), `the date filters must offer "${label}"`);
+  }
+
+  assert.ok(JS.includes("import { daysSince, daysUntil } from './src/domain/dates.js';"));
+  for (const call of [
+    "dom.pullAlertsButton.addEventListener('click', pullAlerts);",
+    'state.filters.postedWithin = dom.postedWithin.value;',
+    'state.filters.deadline = dom.deadlineFilter.value;',
+    "if (columnId === 'posted') return 'posted_desc';",
+    "if (columnId === 'deadline') return 'deadline_asc';",
+    "if (columnId === 'posted') return postedCell(job);",
+    "if (columnId === 'deadline') return deadlineCell(job);",
+    "inputField('postedOn', 'Posted on', 'date', 0, false)",
+    "inputField('applicationDeadline', 'Application deadline', 'date', 0, false)",
+    "error.code === 'GMAIL_NOT_CONFIGURED'",
+  ]) {
+    assert.ok(JS.includes(call), `app.js must contain ${call}`);
+  }
+  for (const name of ['postedText', 'deadlineInfo', 'postedCell', 'deadlineCell', 'dateCellInput']) {
+    assert.ok(JS.includes(`function ${name}(`), `app.js must define ${name}`);
+  }
+  assert.ok(JS.includes("age === 0 ? 'Today'"), 'a same-day posted date reads Today');
+  assert.ok(CSS.includes('.badge-deadline-expired'));
+  assert.ok(CSS.includes('.badge-deadline-today'));
+  assert.ok(CSS.includes('.badge-deadline-soon'));
+  assert.ok(CSS.includes('.cell-date-wrap'));
+});
+
+test('app.js and storage.js pull the Apps Script feed, keep the seen ledger and degrade Gmail quietly', () => {
+  const html = fs.readFileSync(path.join(HERE, '..', 'public', 'index.html'), 'utf8');
+  const store = fs.readFileSync(path.join(HERE, '..', 'public', 'storage.js'), 'utf8');
+  assert.ok(html.includes('apptracker-alerts.json'), 'the dialog hint names the feed file');
+
+  for (const call of [
+    "getJson('/api/imports/alerts-file')",
+    'importAlertFeedJson(state.data, feedText)',
+    'pullAlertsFeed({ quiet: true })',
+    'alertImportMessage(run)',
+    'resetSeenAlerts(state.data)',
+    "dom.alertsResetSeen.addEventListener('click', resetSeenHistory)",
+    "error.code === 'GMAIL_AUTH_FAILED'",
+    "error.code === 'ALERTS_FILE_NOT_CONFIGURED'",
+    "from './storage.js'",
+    'function alertFeedMessages(',
+    'function gmailDegradedMessage(',
+    'fresh.seenAlerts = keptSeen',
+  ]) {
+    assert.ok(JS.includes(call), `app.js must contain ${call}`);
+  }
+  assert.equal(JS.includes('Imported ${run.inserted} new jobs from ${run.found} alert links'), false,
+    'the long alert banner text is replaced by the per-title message');
+  assert.equal(/GMAIL_APP_PASSWORD|GMAIL_USER/.test(JS), false, 'no password prompts or credential names in app.js');
+
+  for (const name of ['importAlertFeedJson', 'resetSeenAlerts', 'alertImportMessage', 'alertFingerprint']) {
+    assert.ok(store.includes(`export function ${name}(`), `storage.js must export ${name}`);
+  }
+  assert.ok(store.includes("from '../src/domain/alertParser.js'"), 'the feed importer shares the alert parser');
+});
+
+test('Pull Alerts is the one alerts button: it pulls by itself and keeps the manual dialog behind a banner link', () => {
+  const html = fs.readFileSync(path.join(HERE, '..', 'public', 'index.html'), 'utf8');
+  const alertButtons = html.match(/<button type="button" id="[^"]+" class="button[^"]*">[^<]*alert[^<]*<\/button>/gi) ?? [];
+  assert.deepEqual(
+    alertButtons.map((button) => button.match(/id="([^"]+)"/)[1]),
+    ['pull-gmail'],
+    'the header keeps exactly one alerts button, and it is Pull Alerts',
+  );
+
+  const match = JS.match(/async function pullAlerts\(\) \{[\s\S]*?\n\}/);
+  assert.ok(match !== null, 'app.js must define pullAlerts');
+  const body = match[0];
+  assert.ok(body.includes('const feed = await pullAlertsFeed({ quiet: false });'), 'Pull Alerts fetches the feed first');
+  assert.ok(body.indexOf('pullAlertsFeed') < body.indexOf('await pullGmailAlerts();'), 'Gmail is tried only after the feed');
+  assert.ok(body.includes("if (feed !== null || state.feedStatus !== 'not-configured') return;"),
+    'Gmail is only reached when no feed is configured');
+  assert.equal(body.includes('openAlertsDialog'), false, 'Pull Alerts never opens the dialog');
+  assert.equal(body.includes('window.confirm') || body.includes('window.prompt'), false,
+    'Pull Alerts never asks for input');
+  assert.equal(/getElementById\('import-alerts'\)|importAlertsButton/.test(JS), false,
+    'no header Import Alerts button or listener is left behind');
+
+  for (const call of [
+    'function manualAlertAction()',
+    "return { label: 'Import alerts manually…', onClick: openAlertsDialog };",
+    "showBanner(error.message, 'info', 'alerts', manualAlertAction())",
+    "showBanner(gmailDegradedMessage(outcome), 'info', 'alerts', manualAlertAction())",
+    "el('button', { className: 'banner-action', text: action.label, attrs: { type: 'button' } })",
+    "state.feedStatus = 'not-configured';",
+  ]) {
+    assert.ok(JS.includes(call), `app.js must contain ${call}`);
+  }
+  assert.ok(CSS.includes('.banner-action'), 'the banner link is styled like a quiet link');
+  assert.ok(html.includes('apptracker-alerts.json'), 'the dialog still explains the manual paste / .eml / .json options');
+});
+
+test('the secondary actions live in a ☰ Menu drawer, not in the header row', () => {
+  const html = fs.readFileSync(path.join(HERE, '..', 'public', 'index.html'), 'utf8');
+  assert.match(
+    html,
+    /<button type="button" id="menu-toggle" class="button menu-toggle" aria-expanded="false" aria-controls="menu-drawer">☰ Menu<\/button>/,
+  );
+  assert.match(html, /<div id="menu-drawer" class="menu-drawer" role="group" aria-label="Menu" hidden>/);
+
+  const drawerStart = html.indexOf('<div id="menu-drawer"');
+  const drawer = html.slice(drawerStart, html.indexOf('</header>'));
+  for (const id of [
+    'import-brave', 'pull-gmail', 'export-json', 'export-csv', 'import-json', 'import-file',
+    'archive-toggle', 'theme-toggle', 'wipe-all',
+  ]) {
+    assert.ok(drawer.includes(`id="${id}"`), `the drawer must hold ${id}`);
+  }
+  const headerRow = html.slice(html.indexOf('<header class="app-header">'), drawerStart);
+  for (const id of ['add-job', 'menu-toggle', 'last-import']) {
+    assert.ok(headerRow.includes(`id="${id}"`), `the header row keeps only ${id}`);
+  }
+  assert.equal(headerRow.includes('id="wipe-all"'), false, 'Delete all data sits behind the menu');
+
+  for (const call of [
+    'function renderMenu(',
+    'function toggleMenu(',
+    'function closeMenu(',
+    "dom.menuToggle.addEventListener('click', toggleMenu);",
+    'dom.menuDrawer.hidden = !state.menuOpen;',
+    "dom.menuToggle.setAttribute('aria-expanded', state.menuOpen ? 'true' : 'false');",
+  ]) {
+    assert.ok(JS.includes(call), `app.js must contain ${call}`);
+  }
+  assert.ok(CSS.includes('.menu-drawer {'), 'the drawer has its own layout');
+  assert.ok(CSS.includes('.menu-toggle[aria-expanded="true"]'), 'the open drawer button is marked');
+});
+
+test('a Rejected job is archived out of the active list and comes back through the Archive view', () => {
+  for (const call of [
+    'function setArchiveView(open)',
+    'function archiveFilter()',
+    "return state.archiveView ? 'only' : '';",
+    'state.jobs = listJobs(state.data, { ...state.filters, archive: archiveFilter() });',
+    'state.boards = listBoards(state.data, { archive: archiveFilter() });',
+    "dom.archiveToggle.addEventListener('click', () => setArchiveView(!state.archiveView));",
+    "dom.archiveExit.addEventListener('click', () => setArchiveView(false));",
+    'function stageFilterOptions()',
+    "if (value === 'rejected') announceArchived(updated);",
+    "if (patch.stage === 'rejected') announceArchived(updated);",
+    'function announceArchived(job)',
+    'function restoreJob(job)',
+    'restoreArchivedJob(state.data, job.id);',
+    "text: 'Restore',",
+    'if (isArchived(job)) addTextRow(meta, \'Archive\',',
+  ]) {
+    assert.ok(JS.includes(call), `app.js must contain ${call}`);
+  }
+  const html = fs.readFileSync(path.join(HERE, '..', 'public', 'index.html'), 'utf8');
+  for (const id of ['archive-toggle', 'archive-badge', 'archive-exit']) {
+    assert.ok(html.includes(`id="${id}"`), `index.html must define id="${id}"`);
+  }
+  assert.ok(JS.includes('dom.layout.dataset.archive = state.archiveView ?'), 'the layout knows it is showing the archive');
+  assert.ok(CSS.includes('.archive-badge'), 'the Archive marker is styled');
+  assert.ok(CSS.includes('.layout[data-archive="true"] .list-pane'), 'the Archive view is marked on the list');
+  assert.ok(JS.includes('Nothing archived'), 'the empty Archive explains itself');
+});
+
+test('the Salary filter stops at $200K and the Location input offers the US dropdown', () => {
+  const html = fs.readFileSync(path.join(HERE, '..', 'public', 'index.html'), 'utf8');
+  assert.ok(JS.includes("dom.salaryRange.appendChild(el('option', { text: 'Any', attrs: { value: '' } }));"));
+  assert.ok(JS.includes('for (const range of state.meta.salaryRanges) {'), 'the brackets come from SALARY_RANGES');
+  assert.equal(JS.includes('$200K+'), false, 'no $200K+ choice is drawn by the page');
+  assert.match(html, /<select id="salary-range"><\/select>/);
+  assert.match(
+    html,
+    /<input type="text" id="location-filter" class="location-filter" list="us-locations" placeholder="City, ST or Remote" autocomplete="off">/,
+  );
+  assert.match(html, /<datalist id="us-locations"><\/datalist>/);
+  for (const call of [
+    'function locationField()',
+    'grid.appendChild(locationField());',
+    "input.setAttribute('list', 'us-locations');",
+    "if (columnId === 'location') return textCellInput(job, 'location', 'us-locations');",
+    'for (const place of US_CITY_STATES) {',
+  ]) {
+    assert.ok(JS.includes(call), `app.js must contain ${call}`);
+  }
+});
+
+test('every card and every table row carries its own Delete button and its board tint', () => {
+  for (const call of [
+    'function rowDeleteButton(job, className)',
+    "item.appendChild(rowDeleteButton(job, 'row-delete'));",
+    "wrapper.appendChild(rowDeleteButton(job, 'cell-delete'));",
+    'function deleteJobConfirmed(job)',
+    'function removeJobById(id)',
+    'function toneOf(job)',
+    'function boardToneOf(board)',
+    'item.dataset.tone = toneOf(job);',
+    'row.dataset.tone = toneOf(job);',
+  ]) {
+    assert.ok(JS.includes(call), `app.js must contain ${call}`);
+  }
+  for (const tone of [
+    'bookmark', 'alert', 'board', 'linkedin', 'jobright', 'realanalystjobs',
+    'handshake', 'ziprecruiter', 'migratemate', 'predoc', 'university',
+  ]) {
+    assert.ok(CSS.includes(`.job-row[data-tone="${tone}"] button.row`), `cards need the ${tone} tint`);
+    assert.ok(CSS.includes(`#jobs-table tbody tr[data-tone="${tone}"] td`), `table rows need the ${tone} tint`);
+  }
+  assert.ok(CSS.includes('.row-delete'), 'the card ✕ is styled');
+  assert.ok(CSS.includes('.cell-delete'), 'the table ✕ is styled');
+  assert.ok(CSS.indexOf('.job-row[data-tone="linkedin"] button.row')
+    < CSS.indexOf('.job-row button.row[aria-current="true"]'), 'a selected card still shows as selected');
+
+  const newAlertCard = /\.job-row\.is-new-alert button\.row \{([^}]*)\}/.exec(CSS);
+  assert.ok(newAlertCard !== null, 'the new-alert card rule exists');
+  assert.equal(newAlertCard[1].includes('background'), false,
+    'a board tint is never painted over by the new-alert cue - the accent edge and the badge say it is new');
+  assert.ok(JS.includes("if (isNewAlert(job)) wrapper.appendChild(el('span', { className: 'badge badge-new-alert', text: 'New alert' }));"),
+    'the table marks a new alert with the same badge');
+  assert.ok(CSS.includes('#jobs-table tbody tr.is-new-alert td:first-child'), 'the table row keeps its accent edge');
+});
+
+test('the tone helpers read the board first and the source second', () => {
+  const { toneOf, boardToneOf } = extractAll(['toneOf', 'boardToneOf', 'boardOf']);
+  assert.equal(toneOf({ source: 'brave_bookmarks', sourceBoard: '' }), 'bookmark');
+  assert.equal(toneOf({ source: 'email_alert', sourceBoard: '' }), 'alert');
+  assert.equal(toneOf({ source: 'manual', sourceBoard: '' }), 'plain');
+  assert.equal(toneOf({ source: 'email_alert', sourceBoard: 'LinkedIn' }), 'linkedin', 'a board outranks the source');
+  assert.equal(toneOf({ source: 'brave_bookmarks', sourceBoard: 'jobright.ai' }), 'jobright');
+  assert.equal(toneOf({ source: 'email_alert', sourceBoard: 'realanalystjobs' }), 'realanalystjobs');
+  assert.equal(toneOf({ source: 'email_alert', sourceBoard: 'Handshake' }), 'handshake');
+  assert.equal(toneOf({ source: 'email_alert', sourceBoard: 'ZipRecruiter' }), 'ziprecruiter');
+  assert.equal(toneOf({ source: 'email_alert', sourceBoard: 'migratemate' }), 'migratemate');
+  assert.equal(toneOf({ source: 'manual', sourceBoard: 'Arizona State University' }), 'university');
+  assert.equal(toneOf({ source: 'manual', sourceBoard: 'Predoc Lab' }), 'predoc');
+  assert.equal(toneOf({ source: 'manual', sourceBoard: 'Contoso Careers' }), 'board', 'any other board shares one tint');
+  assert.equal(toneOf(null), 'plain');
+  assert.equal(boardToneOf(''), 'plain');
+});
+
+test('index.html and app.js purge the [image: …] rows an older parser stored', () => {
+  const store = fs.readFileSync(path.join(HERE, '..', 'public', 'storage.js'), 'utf8');
+  assert.ok(JS.includes('function purgeBrokenRows()'));
+  assert.ok(JS.includes('purgePlaceholderJobs(state.data)'));
+  assert.ok(JS.includes('const purged = purgeBrokenRows();'), 'the load pass runs before the first render');
+  const calls = (JS.match(/purgeBrokenRows\(\);/g) ?? []).length;
+  assert.ok(calls >= 5, `every merge path purges (found ${calls} calls)`);
+  assert.ok(JS.includes('broken "[image: …]" row'), 'the cleanup tells the user what it did');
+  assert.ok(store.includes('export function purgePlaceholderJobs(data)'));
+  assert.ok(store.includes("isPlaceholderTitle, parseAlertText"), 'the guard is the parser\'s own');
+});

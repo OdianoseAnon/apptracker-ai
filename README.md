@@ -1,0 +1,581 @@
+# Job Tracker
+
+A local-only, single-user job application tracker. One web page with two panes: your jobs on the left,
+the selected job on the right. Jobs come from your Brave bookmarks folder (one click, repeatable, safe to
+run as often as you like), from **job-alert emails** (paste the alert text, drop `.eml` files, pull a JSON
+feed the optional Google Apps Script bridge serves from a web app URL or a synced file, or pull them
+straight from Gmail with an optional app password), or are added by hand; a bookmark in the sibling `boards` folder
+tells the app which board each saved job came from. **All of your data lives in your browser**
+(`localStorage`), so there is no database file, no migration and no server-side state: the Node process only
+serves the page and read-only import snapshots. One click exports a JSON backup or a CSV sheet, and one click
+deletes everything when the job search is over. Every secondary action lives in a collapsible **☰ Menu**
+drawer in the header, so the top of the page stays to `+ Add job`, the menu button and the last-import line,
+and each row is tinted by its board (see **The menu, row colours and the Archive** below). The page opens in a
+clerical light (Excel-style) theme; **Dark mode** in the drawer switches to the optional dark theme.
+
+## Prerequisites
+
+- **Node.js 24 or newer** (built and tested on v26.15.1). The app uses only built-in `node:` modules, so
+  there is nothing to install: no `npm install`, no lockfile, no dependencies at all.
+- **Brave** on Windows 11, only for the bookmark import. The default profile
+  (`%LOCALAPPDATA%\BraveSoftware\Brave-Browser\User Data\Default\Bookmarks`) and the folder
+  `Bookmarks bar/jobs` are assumed; both are configurable.
+- A modern browser to open the UI.
+
+## Run
+
+```
+npm start
+```
+
+Then open <http://127.0.0.1:4317>. Nothing is created on disk: the startup log prints the URL, the
+bookmarks path, the bookmarks folder and whether the optional Gmail import is switched on. `Ctrl+C` stops the
+server. Your jobs stay in the browser, so they are still there the next time you start the server and open the
+same address in the same browser.
+
+## Test
+
+```
+npm test
+```
+
+`npm run verify` runs the same command. The suite uses `node:test` only, never touches the network (the Gmail
+reader is exercised against a fake IMAP server on loopback), and never reads or writes the real Brave profile:
+every test that needs bookmarks works on a copy of `tests/fixtures/bookmarks.sample.json` in a temp directory.
+The browser data layer (`public/storage.js`) is plain JavaScript that takes a Storage-like object as a
+parameter, so Node tests it directly: no DOM, no browser, no mocks.
+
+## Configuration
+
+Configuration comes from environment variables plus an optional `.env` file in the project folder
+(`.env.example` lists every key; `.env` itself is git-ignored and only ever read). A real environment
+variable always wins over the file. Everything is optional and is read once at startup.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `JOBTRACKER_HOST` | `127.0.0.1` | Bind address. Must be a loopback address (`127.0.0.1`, `localhost`, `::1`); anything else is refused at startup. |
+| `JOBTRACKER_PORT` | `4317` | Port to listen on. |
+| `JOBTRACKER_BOOKMARKS_PATH` | `%LOCALAPPDATA%\BraveSoftware\Brave-Browser\User Data\Default\Bookmarks` | The bookmarks file to read. |
+| `JOBTRACKER_BOOKMARKS_FOLDER` | `Bookmarks bar/jobs` | Folder to import, `/`-separated, matched case-insensitively. The first segment is a root: `Bookmarks bar`, `Other bookmarks` or `Mobile bookmarks`. |
+| `GMAIL_USER` | unset | The Gmail address the optional `GET /api/imports/gmail` reader logs in as. Leave it and the app password unset and the endpoint answers `501`. |
+| `GMAIL_APP_PASSWORD` | unset | A Google **app password** (16 characters; spaces from the Google page are ignored) — never the normal account password. It is used for the IMAP `LOGIN` only: it is never logged, never returned to the browser and never written anywhere. |
+| `JOBTRACKER_GMAIL_QUERY` | the last 7 days of job-alert senders | Optional Gmail search string the Gmail import runs through `X-GM-RAW`. |
+| `JOBTRACKER_ALERTS_URL` | unset | The Apps Script web app's `https://script.google.com/macros/s/.../exec` address (`doGet` in `docs/apps-script/Code.gs`). One plain `GET` per pull, so no Drive for desktop is needed. Wins over `JOBTRACKER_ALERTS_FILE` when both are set. |
+| `JOBTRACKER_ALERTS_TOKEN` | unset | Optional shared secret sent to that web app as `?token=`; it must equal `CONFIG.TOKEN` in the bridge, which then refuses requests without it. Never logged, never returned to the browser. |
+| `JOBTRACKER_ALERTS_FILE` | unset | Path to a local `apptracker-alerts.json` feed the same bridge writes (`%VAR%` and a leading `~` are expanded) — for a Google Drive for desktop sync. While both it and the URL are unset the feed endpoint answers `501`; the paste / `.eml` paths never need either. |
+
+There is no database path any more: the server writes nothing at all, and the `.env` file is only read.
+
+## Where your data lives
+
+One JSON document in this browser's `localStorage`, under the key `appTracker.data`:
+
+```
+{
+  "version": 1,
+  "nextJobId": 9,
+  "nextEventId": 9,
+  "jobs": [ { "id": 1, "title": "...", "stage": "saved", "source": "email_alert", "ingestOrigin": "email_alert", "alertReviewedAt": null, "sourceBoard": "", ... } ],
+  "events": [ { "id": 1, "jobId": 1, "fromStage": null, "toStage": "saved", "changedAt": "..." } ],
+  "lastImport": { "startedAt": "...", "status": "succeeded", "found": 9, "inserted": 0, "skipped": 9 },
+  "lastAlertImport": { "startedAt": "...", "status": "succeeded", "found": 4, "inserted": 3, "skipped": 1, "titles": ["Role A", "Role B", "Role C"] },
+  "seenAlerts": { "urls": ["https://..."], "fingerprints": ["acme corp|data analyst"], "messageIds": ["..."] }
+}
+```
+
+`jobs` are the applications, `events` is the stage history (one row per stage change, oldest first),
+`lastImport` is the last Brave bookmarks run (what the header shows) and `lastAlertImport` the last
+job-alert email run. `seenAlerts` is the ledger of postings already seen (URL, `company|title`
+fingerprint and feed message id, each capped at 5000 entries) — see the seen-alert ledger above; it
+survives **Delete all data** and is only cleared by **Reset seen history**. A job's `source` is `manual`,
+`brave_bookmarks` or `email_alert`; alert jobs also
+carry `ingestOrigin: "email_alert"` and `alertReviewedAt` (`null` until the row is inspected, which is
+what drives the highlight). `nextJobId` / `nextEventId` hand out ids and are never reused.
+
+The document belongs to the origin `http://127.0.0.1:4317`, so it is only visible to the page served from
+that address in that browser. Clearing site data in the browser deletes it; that is why there is an export
+button. Nothing is stored on the server, so a different browser, a private window or a different port starts
+empty.
+
+Two things tidy the document on its own. Rows whose title is a `[image: …]` caption — the junk an alert
+template left behind before the parser learned to cut captions out — are **deleted on load and after every
+import**, with one line in the banner saying how many went (`purgePlaceholderJobs` in `storage.js`). And a
+job whose stage is `rejected` is **archived**: it stays in `jobs` (so a JSON backup still carries it) but the
+active list, the board counts and the Stage filter leave it out until it is restored.
+
+## Backup, export and wipe
+
+All four live in the ☰ Menu drawer.
+
+- **Export JSON** downloads `jobtracker-YYYY-MM-DD.json`: every job, the whole stage history and the last
+  import record. It has the same shape as the stored document, so it can be imported again or used as a
+  seed file.
+- **Export CSV** downloads `jobtracker-YYYY-MM-DD.csv`: the list exactly as filtered and sorted on screen,
+  with a UTF-8 byte-order mark and CRLF rows so Excel opens it with the right accents and line breaks.
+- **Import JSON** asks for a file and replaces what is in this browser with it (with a confirmation when
+  jobs would be replaced). Rows are validated on the way in: rows with no id or no title are dropped, and
+  so are duplicate ids and duplicate URLs.
+- **Delete all data** clears `appTracker.data` after a confirmation, empties the page and makes sure the
+  one-time seed cannot come back. The seen-alert ledger (`seenAlerts`) stays, so a fresh start does not
+  re-import every alert you already handled; **Reset seen history** in the manual alert import dialog clears it.
+
+## The one-time seed
+
+`public/seed.json` holds the eight jobs (and their stage history) carried over from the old SQLite
+database, in the same document shape as a backup. When the page opens in a browser that has no jobs yet, it
+loads the seed once and says so in the banner. Delete `public/seed.json` when you no longer need it: the
+app then simply skips it. After **Delete all data** the seed is not loaded again even if the file is still
+there.
+
+## How the Brave import works
+
+1. **Read** the bookmarks file as text and parse it. Nothing is written; see the read-only promise below.
+2. **Resolve the folder**: the first path segment picks a root, every later segment must be a direct child
+   folder (case-insensitive). Missing file, unreadable file, unexpected JSON shape or missing folder each
+   end the request with `422 IMPORT_FAILED` and a clear message, and your jobs are untouched.
+3. **Walk** the folder depth-first, sub-folders included. Every `url` bookmark is normalized: the fragment
+   is dropped, query and path are kept, and only `http`/`https` URLs are usable — a `javascript:` or `file:`
+   bookmark is counted as skipped.
+4. **Hand over** the parsed result to the browser as one JSON snapshot (`GET /api/imports/brave`). The
+   server keeps no copy.
+5. **Merge in the browser**: a URL that is already tracked is skipped; everything else is added as stage
+   `Saved` with `source = brave_bookmarks`, the company guessed from the host (`www.` removed once), and
+   the bookmark name as the title (falling back to the host when the bookmark has no name).
+6. **Attribute the board**: in the same parsed file the snapshot looks for a `boards` folder that sits next
+   to the jobs folder (same parent, e.g. `Bookmarks bar/boards`). A missing `boards` folder is not an error.
+   Every job URL is matched against the board bookmarks — exact URL first, then the registrable host, then
+   the board name inside the host or path — and the winning label becomes the job's `sourceBoard`. Jobs
+   that cannot be matched stay unattributed instead of being guessed.
+7. **Report**: re-running an import never updates or deletes existing jobs — your stages, notes and dates
+   are never overwritten, `updatedAt` never moves, and the only field an import may still fill in is the
+   `sourceBoard` of a job that has none yet. The run is recorded as `lastImport`, so the header can show
+   `found = inserted + skipped` with the time of the run.
+
+## Importing job-alert emails
+
+The ☰ Menu drawer has one alerts button, **Pull Alerts** (the header row keeps only `+ Add job` and the
+menu button). One click fetches the Apps Script feed through
+`GET /api/imports/alerts-file` (and, when no feed is configured, Gmail through `GET /api/imports/gmail`),
+merges every unseen posting into browser storage as a `Saved` row and reports the run in the banner. The
+banner also says how fresh the feed was (`Feed exported 24 min ago.`, and a nudge to re-run the Apps Script
+once the export is more than 12 hours old), and the Pull Alerts tooltip shows the export time, so a bridge
+that stopped running is visible before the missing alerts are. It never opens a dialog or asks for input.
+There are three ways in when the automatic pull cannot run, and none of them needs a Gmail password — the
+banner then offers **Import alerts manually…**, which opens the manual alert import dialog:
+
+- **Paste the alert** into the text box (LinkedIn, ZipRecruiter, MigrateMate, RealAnalystJobs, Handshake or
+  Jobright HTML or plain text),
+- **Choose one or more `.eml` files** saved from your mail client, or the `apptracker-alerts.json` feed the
+  Apps Script bridge writes (see below). The `.eml` reader and the parser are the same pure modules the
+  server uses (`src/domain/emailMessage.js`, `src/domain/alertParser.js`); they run in your browser, so
+  nothing leaves the page.
+
+What the parser does with each message:
+
+1. **Finds job links** and drops the rest of the email: footers, unsubscribe and preference links, social
+   links, redirect trackers and board list pages (`linkedin.com/comm/redirect`, `/jobs/search-results/`,
+   `/jobs/recommend`, ...) are ignored. LinkedIn's emailed `linkedin.com/comm/jobs/view/<id>` links *are*
+   postings and are stored as `linkedin.com/jobs/view/<id>`, so the same job from an email and from a paste
+   is one URL. Links that already exist in `localStorage` are skipped, and the same posting linked twice in
+   one alert — an icon, the title, the button and the footer — is imported once, keeping the title and
+   company of the occurrence that names the role.
+2. **Strips click-tracking parameters** (`utm_*`, `trk`, `refId`, `trackingId`, `eid`, `otpToken`, `imp_id`,
+   `lvk`, ...) and sorts the parameters that remain, so the same job always normalizes to the same URL.
+3. **Reads the fields the alert actually states**: title (the link's label), company and location
+   (`Company · Location` lines or `Company:` / `Location:` labels), salary text (`$120,000 - $150,000`,
+   `$45/hr`), expected years (`3+ years`, `5-7 years of experience`), contract length (`1 year contract` →
+   `Yes (12m)`), `OPT/CPT: No` / `Opt/CPT friendly`, and a sponsorship statement. The exact phrase that
+   decided the sponsorship state is stored as `sponsorEvidence` — `"we do not sponsor"`, `"no sponsorship"`,
+   `"without sponsorship"` → `Unlikely`; `"sponsorship available"`, `"visa sponsorship available"` →
+   `Likely`; a negative phrase always wins when an alert contains both. Two plain-text layouts are read
+   block by block rather than line by line: LinkedIn's (`title`, company, place, a `5 company alumni` badge,
+   then `View job: <link>`) and Jobright's (company above an `Industry · Company type` tag, match score,
+   title, link), so badges, places and pay tags never end up as the title.
+4. **Reads the dates the alert states**: `postedOn` from `Posted 2 days ago`, `Posted today`, `Posted on
+   Dec 5, 2026`, `Date posted: 12/05/2026` (relative wording is resolved against the email's `Date` header,
+   then today), and `applicationDeadline` from `Apply by`, `Deadline:`, `Closes on`, `Applications close in
+   5 days` and the like. Both are stored as `YYYY-MM-DD` or left empty; nothing is guessed from a number that
+   is not attached to a date or a posting/deadline phrase.
+5. **Attributes the board** to the sender (or the link's host when the sender is unknown) using the same
+   preset board labels as the Board select, and sets `source = email_alert`.
+6. **Never overwrites anything you already track**: existing jobs keep their stage, notes, dates and
+   manually chosen board; only new URLs become rows. The run is kept as `lastAlertImport` and reported in
+   the banner as `Added "Role A", "Role B" (+N more) from alerts (K skipped).`
+
+Three guards keep junk rows out. A message whose subject (or, for a paste with no subject, its opening lines)
+reads like an account-security notice — `verification code`, `new device signed in`, `password changed` — is
+skipped whole, even when a board reused its alert template and left a job link in it; only the subject is
+judged, so a real posting for a security role is never touched. Every `[image: …]` caption is cut out of the
+alert text **before** a title is read, so `[image: Jobright.ai Job Icon] Software Engineer` names the role
+and a line that was nothing but the caption simply disappears. And a listing whose title is then blank, an
+image stand-in or the template's own chrome is dropped rather than becoming a row — so
+`[image: Jobright.ai Job Icon]` can never be a job, and neither can a bare link with no role named anywhere
+near it. The same guard is repeated where rows are stored: `mergeAlerts` skips an item whose title is a
+caption, and `purgePlaceholderJobs` deletes any such row an older version already saved.
+
+New alert rows are highlighted in both Cards and Table (a `New alert` badge in Cards) until you look at
+them: opening the row — or its **Inspect** action in Table mode — marks it reviewed and the highlight goes
+away. The filter bar has a **Source** select (`Email alerts`, `Brave bookmarks`, `Manual`) to see one
+provenance at a time.
+
+### The seen-alert ledger
+
+Every posting an alert brings in is remembered in the document (`seenAlerts`: its normalized URL, a
+`company|title` fingerprint, and the Gmail message id for feed imports). A later pull — the Apps Script
+feed, a Gmail pull, a bookmark import or another paste — skips a link or a company + title pair it has
+already seen, so re-importing cleaned-up links does not create duplicates. The fingerprint is only made
+from a company the alert actually names; a host fallback never collapses two postings that share a title.
+Reviewing an alert row and deleting a job both keep the entry, so the next pull cannot bring the same
+alert back; the **Reset seen history** button in the manual alert import dialog clears the ledger when you do
+want them again (your active jobs are not touched). A JSON backup carries the ledger with the rest of the
+document.
+
+### The Apps Script feed (no Gmail password)
+
+If you would rather not create a Gmail app password, a tiny Google Apps Script
+(`docs/apps-script/Code.gs`) can read your alert emails in your own Google account and write one JSON file
+to your Google Drive, and then hand that feed to the app — over a web app URL, or as a synced file:
+
+1. Open <https://script.google.com>, start a new project, and paste `docs/apps-script/Code.gs` into `Code.gs`.
+   Edit `CONFIG.QUERY` if you follow senders other than the default six.
+2. Run `exportAlertsFeed` once from the editor and allow the Gmail and Drive permissions (read-only Gmail
+   scopes; it uses `GmailApp.search` and message getters only — it never marks, labels or deletes mail;
+   the Drive permission is only there so it can save `apptracker-alerts.json`).
+3. Run `installAlertFeedTrigger` once so the file is refreshed every 8 hours (`removeAlertFeedTrigger`
+   removes it again). A manual run of `exportAlertsFeed` refreshes it on demand.
+4. Hand the feed to the server, either way round:
+   - **Web app URL — no Drive for desktop needed (recommended).** In the Apps Script editor click
+     **Deploy → New deployment → Web app**, set *Execute as* to **Me** and *Who has access* to **Anyone**,
+     deploy, and copy the `/exec` URL. Put it in `.env` as
+     `JOBTRACKER_ALERTS_URL=https://script.google.com/macros/s/.../exec`. The script's `doGet` answers that
+     address with the JSON of the last export. With access "Anyone" the URL itself is the password, so keep
+     it private — or set `CONFIG.TOKEN` in `Code.gs` and the same value as `JOBTRACKER_ALERTS_TOKEN` in
+     `.env`, and the web app then only answers requests carrying `?token=`. (If access is left at "Only
+     myself" Google answers the server with a sign-in page, and if the deployment still points at an older
+     version it answers `Script function not found: doGet`; the app names whichever it got instead of
+     failing silently — for the second one, paste the current `docs/apps-script/Code.gs` and redeploy with
+     *Version: New version*.)
+   - **Synced file.** Install Google Drive for desktop, let `apptracker-alerts.json` sync to your PC, and put
+     its local path in `.env`, e.g.
+     `JOBTRACKER_ALERTS_FILE=%USERPROFILE%\Google Drive\My Drive\apptracker-alerts.json`.
+   Restart the server. The startup log shows `alerts feed: url https://script.google.com` or
+   `alerts feed: <path>` (or `alerts feed: off (optional)`); if both are set the URL wins.
+5. The page pulls the feed on load (quietly) and whenever you press **Pull Alerts** — the feed comes first;
+   only when none is configured does the button try Gmail. If the feed cannot be read (`422 IMPORT_FAILED`,
+   for example a sign-in page or `Script function not found: doGet` instead of JSON) or no source is
+   configured at all, the banner explains it
+   and offers **Import alerts manually…** for the paste / `.eml` / `.json` paths, never a red error.
+
+`GET /api/imports/alerts-file` is read-only either way: the file is inspected with `statSync` and read with
+`readFileSync`; the web app is called with one plain `GET` (no credentials, nothing posted, redirects
+followed the way Google's `script.googleusercontent.com` hand-off needs); nothing is written anywhere. The
+deployment URL and token stay on the server — the snapshot names the host only, and no error message repeats
+the deployment path. The browser parses the feed with `importAlertFeedJson` in `public/storage.js`, using the
+same `parseAlertText` as a paste and the same merge as a Gmail pull. Message ids already in
+`seenAlerts.messageIds` are skipped outright. The feed is capped at 8 MB; the Apps Script caps messages and
+body length well below that. You can also load the same `apptracker-alerts.json` through the dialog's file
+picker on another machine.
+
+### Pulling the alerts straight from Gmail (optional)
+
+If you put `GMAIL_USER` and a Google **app password** (`GMAIL_APP_PASSWORD`) into a git-ignored `.env` file
+(see `.env.example`) and restart the server, the drawer's **Pull Alerts** button (which tries Gmail when no
+feed is configured) and the **Pull from Gmail** button in the manual alert import dialog read your inbox
+through `GET /api/imports/gmail` in one click and merge the parsed links exactly like a paste, with the same
+summary banner. Without those values the endpoint answers `501 GMAIL_NOT_CONFIGURED`, the banner says so
+and offers the manual dialog for pasting an alert or choosing `.eml` files, and every other feature keeps
+working. If Google rejects the login (a wrong or revoked app password) the endpoint answers
+`422 GMAIL_AUTH_FAILED`; the app then tries the Apps Script feed and shows an info banner asking for a fresh
+app password — never a red error, so nothing else breaks.
+
+The reader (`src/import/gmailImap.js`) is a small hand-written IMAP client on `node:tls` — no npm package,
+no OAuth flow. It is read-only end to end: it opens the mailbox with `EXAMINE` (read-only), fetches bodies
+with `BODY.PEEK[]` (nothing is marked as read), searches the last seven days with `X-GM-RAW`, and never
+sends a command that changes the mailbox. The app password is used for `LOGIN` only: it is never logged,
+never returned in the snapshot, never written to disk and never reaches the browser — `tests/gmailImap.test.js`
+drives the real client against a fake IMAP server and asserts all of that, and `tests/readOnlyGuard.test.js`
+checks that the module can only ever send `LOGIN`, `EXAMINE`, `UID SEARCH`, `UID FETCH` and `LOGOUT`.
+
+## The read-only promise
+
+Your Brave bookmarks file belongs to Brave. Only `src/import/braveBookmarks.js` knows where it is, and the
+only filesystem calls it makes are `statSync` and `readFileSync`. No code path opens it for writing, renames
+it, deletes it, copies it, or stores it anywhere. The server writes no files and opens no database. This is
+not just a convention: `tests/readOnlyGuard.test.js` scans the importer source for write APIs, scans every
+file the Node process loads for file writes and SQLite, and then runs a real snapshot against a copy of the
+fixture, asserting that the file's SHA-256 hash, size and `mtime` are unchanged and that no new files
+appeared next to it. The same guard now also covers the Gmail reader: read-only IMAP commands only, and no
+browser file mentions the mail credentials at all. The Apps Script feed reader (`src/import/alertFeedFile.js`)
+is held to the same rule: `statSync` and `readFileSync` only (plus a single plain `GET` with no credentials
+when the web app URL is used), an 8 MB size cap, and tests asserting the feed file's content and `mtime` are
+unchanged after a read and that neither the deployment path nor the token reaches the browser. The bridge
+script itself (`docs/apps-script/Code.gs`) is scanned too: `GmailApp.search` and message getters only, never
+a label, mark-as-read, trash or send call — its one write is the `apptracker-alerts.json` file in your own
+Drive, and `doGet` only reads that file back out.
+
+## Stages
+
+| Order | Stage | Label | Meaning |
+|---|---|---|---|
+| 1 | `saved` | Saved | Bookmarked or added; not applied yet. Default for imports and new jobs. |
+| 2 | `applied` | Applied | Application submitted. `appliedOn` is filled with today's date the first time. |
+| 3 | `interviewing` | Interviewing | Any interview, screen or take-home in progress. |
+| 4 | `offer` | Offer | Offer received. |
+| 5 | `rejected` | Rejected | Rejected or declined. Archived: kept in storage, out of the active list. |
+
+Any stage can move to any other stage from the detail pane; each real change is appended to the job's
+history (`events`) and shown as the job's history line. A job is **overdue** when it has a next-action date
+earlier than today and is neither `offer` nor `rejected`; overdue rows and dates are shown in red.
+
+Setting a job's stage to **Rejected** archives it: the row leaves the active list, the banner says
+`Moved "<title>" to the Archive` with an **Open Archive** link, and nothing is thrown away. The archive is a
+view, not a second store — see below for how to get the job back.
+
+## Boards
+
+The `boards` folder next to your jobs folder holds one bookmark per job board you use (a bookmark named
+`LinkedIn` pointing at `https://www.linkedin.com/jobs/`, or a sub-folder such as `boards/LinkedIn`). An
+import reads it in the same pass as the jobs folder and fills each job's `sourceBoard`. The list pane shows a
+**Boards** panel with the label and the number of jobs of each board that has at least one job. Clicking a
+board filters the feed, clicking it again clears the filter, and the `Board` select in the filter bar does
+the same. Each row shows its board as a badge and the detail pane has a `Board` line.
+
+### Manual boards
+
+The edit form has a **Job Board** select after the stage: `— No board —`, then the fixed presets
+`realanalystjobs`, `migratemate`, `linkedin`, `ziprecruiter`, `handshake`, `jobright.ai` and `other`.
+Picking `other` reveals **Custom board name** (required, 80 characters at most) and **Custom board link**
+(optional, `http://` or `https://` only). A job whose board was picked by hand carries
+`sourceBoardManual: true` (and `sourceBoardUrl` for a custom link), the detail pane draws the board label as
+a link when a link is stored, and a later Brave import never overwrites, re-spells or re-timestamps that
+board. Choosing `— No board —` clears the manual choice, so the job is automatic again and the next import
+may attribute it. A job attributed automatically shows `Attributed automatically: <label>` above the select
+while you edit it. Preset choices store no link of their own: the browser storage has no `board_sources`
+table, so `sourceBoardUrl` is only filled for a custom board.
+
+## The menu, row colours and the Archive
+
+**The ☰ Menu drawer.** `+ Add job` stays in the header; everything secondary is one click away behind
+`☰ Menu`, which opens a wrapped row under the title (`aria-expanded` tracks it, Escape or a click outside
+closes it, and picking an action closes it again):
+
+| In the drawer | What it does |
+|---|---|
+| Import from Brave | reads the bookmarks snapshot (see above) |
+| Pull Alerts | pulls the alerts feed, then Gmail when no feed is configured |
+| Export JSON / Export CSV | the two downloads |
+| Import JSON | replaces the document from a backup file |
+| Archive | switches the list to the archived (Rejected) jobs and back |
+| Dark mode | the theme toggle |
+| Delete all data | the wipe, after a confirmation |
+
+**Row colours.** Every card and every table row is tinted by where the job came from. A **board** always
+wins: `linkedin`, `jobright.ai`, `realanalystjobs`, `handshake`, `ziprecruiter`, `migratemate`, a
+`predoc`/`postdoc` board and a `university`/`college`/`school` board each get their own subtle tint, and any
+other board shares one. Without a board the **source** decides: a Brave bookmark is a plain white sheet and
+an alert-pull row a soft yellow. A row that arrived from an alert and has not been inspected yet is marked
+by a `New alert` badge and an accent edge on the row's left (in Cards and in the Position cell of the table),
+never by painting over the board tint; the selected card and the hovered row still read as selected and
+hovered. Both themes define all eleven tints as custom properties (`--tone-*` in `styles.css`), and a
+contrast test keeps each one a pale sheet in light mode, a dark surface in dark mode, and readable at 4.5:1
+or better.
+
+**The Archive.** A job whose stage is `rejected` is archived: it keeps its place in `localStorage` and in a
+JSON backup, but `listJobs`, `listBoards` and the Stage filter leave it out of the active list. **Archive**
+in the drawer (or the **Open Archive** link in the banner that appears when a job is rejected) lists those
+jobs in Cards or Table mode, with a red `Archive` badge in the view bar and a **Back to active** button
+beside it. On an archived job the detail pane offers **Restore**; the stage it returns to is read from its
+own history (`restoreArchivedJob`), so a job rejected from Interviewing goes back to Interviewing and one
+rejected from Saved goes back to Saved. **Delete** in the archive asks "Delete … permanently?" and removes
+the job and its history for good — the seen-alert ledger still remembers the link, so a later pull does not
+resurrect it. In `storage.js` the view is `listJobs(data, { archive: 'only' })`; `isArchived(job)` is the
+one predicate behind it.
+
+**Deleting one row.** Every card carries a compact `✕` beside it and every `Position` cell carries one next
+to `Inspect`, so a single job can be removed without opening it. Both ask
+`Delete "<title>"? This cannot be undone.` (in the Archive: `… permanently? …`) and then remove the job and
+its stage events — the same path as the Delete button in the detail pane.
+
+## Table view, filters and sorting
+
+Two buttons above the filter bar switch the list between **Cards** (the default) and **Table**; the choice
+is kept in `localStorage` under `appTracker.view`.
+
+- **Table** draws one row per job with sticky headers and horizontal scrolling: `Position`, `Board`,
+  `Job Link`, `Posted`, `Deadline`, `Salary`, `Location`, `Exp (yrs)`, `Contract`, `OPT/CPT`, `Sponsors`,
+  `Stage`, `Responsibilities`. Table mode takes the **whole workspace**: the list and the sheet span the full
+  width and the detail pane is hidden, so the cells get every pixel. `Stage`, `Board` (plus a `↗` link when
+  the job has a board link), `Posted` (`3d ago` / `Today`), `Deadline` (a date plus an `Expired`, `Due today`
+  or `Nd left` badge), `Contract` (`No` / `Yes` / `Yes (12m)`), `OPT/CPT`, `Sponsors`, `Salary` and
+  `Location` are edited **inside the table** (the two dates through a native date picker): every change is
+  written to browser storage straight away. The `Position`, `Board`, `Posted`, `Deadline`, `Salary` and
+  `Sponsors` headers sort the table, and the Sort select shows the same state. Long titles stay on one line
+  with an ellipsis and a `title` tooltip.
+- **Inspect** (the small button on every `Position` cell, or a click on the title) slides the detail pane in
+  from the right as an inspector: Notes, History and Responsibilities, Edit and Delete are all there. `Close`
+  or Escape dismisses it. `+ Add job` opens the same slide-over for the new-job form. The `✕` beside it
+  deletes that one row (see **The menu, row colours and the Archive**).
+- **Draggable columns**: every header edge is a drag handle (double-click resets that column); the widths are
+  kept in `localStorage` under `appTracker.colWidths` and the sheet scrolls sideways when it grows wider than
+  the screen.
+- **Columns** is a button beside the view buttons in table mode: it opens a popover with one checkbox per
+  column and a `Show all` reset (Escape or a click outside closes it). The choice is kept in `localStorage`
+  under `appTracker.hiddenColumns`; until that key is first written the table leaves out `Posted`,
+  `Deadline`, `Exp (yrs)`, `Contract` and `Responsibilities`, so a new table shows the eight columns that
+  matter at a glance and the rest stay one click away.
+- **Panes**: in Cards mode a vertical splitter between the list and the detail pane trades width between them
+  (drag it, or focus it and use `←` / `→`, `Home`, `End`); the ratio is kept in `localStorage` under
+  `appTracker.splitRatio`.
+- **Filters** work in both views and combine. One compact row holds search, `Stage`, `Board`, `Location`,
+  `Salary`, `OPT/CPT` and the Sort select; **More filters** opens a second row with `Source` (`Email
+  alerts`, `Brave bookmarks`, `Manual`), `Posted within` (`24h (≤1d)`, `3`, `7`, `14` or `30 days`),
+  `Deadline` (`Upcoming only`, `Due in ≤7d`, `Has deadline`), `Sponsors` (`Confirmed / likely`, `Unknown`,
+  `Unlikely`), `Has salary` and the `1-Yr Contract` toggle (contract roles whose length is 12 months), and
+  shows a dot while one of them is narrowing the list.
+- **Location** is a searchable dropdown — an input wired to a `<datalist>` of `City, ST` pairs plus
+  `Remote`, from `src/domain/usLocations.js` (the same file the filter uses). The same dropdown is offered by
+  the Location cell in the table and by the Location input of the add/edit form, so a job is typed the way
+  the filter looks for it. A pair matches that city with either the state code or the state name
+  (`Austin, TX` also finds `Austin, Texas`), `Remote` matches `Remote` / `Work from home` wording, a bare
+  state code or name matches the whole state, and anything else typed is the same case-insensitive substring
+  match as search. A job with no location matches no place.
+- **Salary** is a bracket select capped at **$200K**: `Any`, `Under $60K`, `$60K–$80K`, `$80K–$100K`,
+  `$100K–$125K`, `$125K–$150K`, `$150K–$200K`. The list comes from `SALARY_RANGES` in
+  `src/domain/salary.js` and is read with the same `annualSalaryOf` parser as the Salary sorts, so it filters
+  strictly against the parsed annual amount. The brackets are half-open — `min` included, `max` excluded — so
+  no job lands in two of them, a job whose salary text names no amount (`DOE`, blank) is in none, and the
+  top bracket has no upper bound, so a `$250K` posting still shows under `$150K–$200K` instead of falling
+  into a dead zone. There is no `$200K+` choice any more; `listJobs` refuses one.
+- **Sorts**: `Updated`, `Newest`, `Next action`, `Title`, `Board (A–Z)`, `Salary (High–Low)`,
+  `Salary (Low–High)`, `F-1 Sponsorship`, `F-1 Sponsorship (Least first)`, `Newest posted`, `Soonest
+  deadline`. Blank, `DOE` and unparseable salaries sort last in both directions; the salary parser reads
+  ranges (`$130K–$145K` → 130 000), hourly (`$45/hr` → 93 600) and monthly (`12k/mo` → 144 000) text, and
+  treats a bare number under four figures as an hourly rate. Jobs with no posted date or no deadline sort
+  last in the two date sorts, and the date filters skip them.
+- **Job fields** carried per job: `postedOn` and `applicationDeadline` (`YYYY-MM-DD` or `null`),
+  `minYearsExp`, `isContract`, `contractDurationMonths`, `optCptStatus` (`yes` / `no` / `unknown`),
+  `sponsorshipStatus` (`confirmed` / `likely` / `unknown` / `unlikely`), `sponsorEvidence` and
+  `responsibilities` — all editable in the form and validated in `storage.js`. `daysSince` and `daysUntil`
+  (in `src/domain/dates.js`) are the shared day counters behind the badges, filters and sorts.
+
+## Theme
+
+The page opens in the **clerical light theme** (the default): `#f3f6f4` workspace, `#ffffff` sheets, `#d0d7de`
+gridlines, `#0f172a` ink, `#1d6f42` Excel-green accents and `#1f2937` focus rings, with tabular numerals in
+the table. The `Dark mode` button in the ☰ Menu drawer switches the neon-blue/black dark theme on and off
+(`aria-pressed` tracks the state). The choice is stored in `localStorage` under `appTracker.theme` and applied
+by a small inline script before the stylesheet loads, so a reload never flashes the wrong theme. Every colour
+is a CSS custom property on `:root[data-theme="dark"]` or `:root[data-theme="light"]`, including the eleven
+board-aware row tints (`--tone-*`); nothing depends on the operating
+system setting, and no part of the theme touches the server or your jobs. Both palettes are guarded by a
+contrast test: every ink/surface pair in the light theme is at least 4.5:1.
+
+## API
+
+Four JSON endpoints on the loopback interface, all `GET`, all read-only:
+
+| Endpoint | Answer |
+|---|---|
+| `/api/health` | `{ "status": "ok", "version": "1.0.0" }` |
+| `/api/imports/brave` | `{ "snapshot": { items: [...], boards: [...] } }`, or `422` with the error envelope when the bookmarks file or folder is unusable |
+| `/api/imports/gmail` | `{ "snapshot": { "source": "gmail", "messages": [...], "items": [...] } }` (the same item shape the alert parser produces), `501 GMAIL_NOT_CONFIGURED` while `GMAIL_USER` / `GMAIL_APP_PASSWORD` are unset, `422 GMAIL_AUTH_FAILED` (with `authRequired: true`) when Google rejects the login, or `422 IMPORT_FAILED` when the search or the connection fails |
+| `/api/imports/alerts-file` | `{ "snapshot": { "source": "alerts_url", "urlHost", "exportedAt", "messageCount", "sizeBytes", "feed" } }` when the Apps Script web app URL is configured (or `"source": "alerts_file"` with `"fileName"` for a local copy; `feed` is the raw `apptracker-alerts.json` text the browser parses), `501 ALERTS_FILE_NOT_CONFIGURED` while neither `JOBTRACKER_ALERTS_URL` nor `JOBTRACKER_ALERTS_FILE` is set, or `422 IMPORT_FAILED` when the feed is missing, unreachable, too large, not JSON or has no `messages` list |
+
+Everything else is static: `/`, `/app.js`, `/storage.js`, `/styles.css`, `/seed.json`, and the eight rule
+modules `/src/domain/{boards,url,dates,stages,salary,usLocations,alertParser,emailMessage}.js` that the browser
+imports and the Node tests import from `src/domain/` directly. Any other path, `POST`, `PATCH` or `DELETE` is
+a `404`.
+There is no `/api/jobs`: the page reads and writes its own storage.
+
+## Layout
+
+```
+src/main.js            entry point: config, listen, shutdown (no database, no state on disk)
+src/server.js          createServer({ config }) + the fixed list of files it will serve
+src/config.js          environment variables plus the optional, read-only .env file
+src/http/              router, error envelope, /api/health and the three /api/imports/* routes
+src/domain/            stages, errors, URL, date, salary, US locations, boards, alert parser and .eml reader (shared with the browser)
+src/import/            the read-only bookmarks reader, the read-only Gmail IMAP reader, the read-only alerts-feed reader and the Phase 3 page-ingest stub
+public/index.html      the page, its inline theme script, the header with the ☰ Menu drawer and the manual alert dialog
+public/app.js          the UI: rendering, events, imports (Brave, alerts, Gmail, alerts feed), export, wipe
+public/storage.js      the data layer: the document in localStorage, validation, filters, alert merge, seen ledger, CSV
+public/styles.css      both themes, the board tints, no framework, no build
+public/seed.json       the one-time import payload from the old database - delete when done
+.env.example           the optional configuration keys, with comments (copy to .env, which is git-ignored)
+tests/                 twenty node:test files and the synthetic bookmarks fixture
+docs/apps-script/      Code.gs, the optional Google Apps Script bridge that writes apptracker-alerts.json to Drive and serves it as a JSON web app
+docs/                  the v1 specification and roadmap; docs/epic/ is superseded by the browser-storage pivot
+```
+
+## Non-goals for v1
+
+### AI features
+
+No AI of any kind: no matching against your own documents, no drafting of letters or messages, no
+summarising of job pages, no scoring, no chat assistant. No AI provider is contacted, and no API key
+variable is read.
+
+### Scraping and enrichment
+
+No job page is fetched, parsed or opened while you use the app. Company, location and salary are whatever
+you typed or whatever the job-alert email itself said; the only guesses the app makes are the company name
+derived from a link's host and the fields an alert states in its own text. Alert imports read the message
+text only — no job page is opened, no board is queried, and the server never loads a browser or a headless
+one.
+
+**Phase 3 stub (`src/import/jobPageIngest.js`).** The next phase is a temporary, opt-in
+download-and-parse pipeline, and its helper module is already written and tested, though nothing calls it
+yet: `pullAlerts`, the Gmail path and the bookmarks import never touch it, and the server does not serve it
+to the browser. When it is wired up, one `ingestJobPage(url)` per new row is meant to:
+
+- fetch the posting **into memory only** (`GET`, a 15 s timeout, `MAX_PAGE_CHARS` cap), turn it into
+  readable text with the same `htmlToText` the `.eml` reader uses, and drop the markup inside the same
+  function — no raw HTML is written to disk, kept between pages or handed to a caller;
+- keep the **short salary range** and nothing more verbose (`$109K/yr - $214K/yr` → `$109K–$214K`,
+  `$45/hr` → `$45/hr`), rejecting anything outside a plausible yearly band so a `$1` or a `$9,000,000` in
+  nav text is not a salary;
+- keep **no responsibilities paragraph** — a job keeps its direct link (`Open ↗`) and nothing bulky;
+- keyword-search the text for `sponsor`, `sponsorship`, `F-1`, `OPT`, `CPT`, `visa`, `H-1B`,
+  `authorization` and `work authorization` (whole words, so *optional* is not an OPT), and keep **only the
+  full sentence(s)** that match, at most three, each 25–240 characters, with a prose check that rejects
+  fragments, nav chrome, cookie/privacy notices and anything carrying a URL.
+
+`authorizationSentences`, `shortSalaryOf`, `looksLikeProse`, `parseJobPageText`, `ingestJobPage` and
+`ingestJobPages` are exported for that wiring; `node src/import/jobPageIngest.js <url>` prints what a page
+would contribute and saves nothing.
+
+### Other browsers and profiles
+
+Only Brave, only the default profile, only one configured folder. Chrome, Edge and Firefox are never read,
+and there is no folder picker.
+
+### Kanban views and analytics
+
+No kanban board, drag-and-drop, bulk actions, charts or analytics screens — the **Boards** panel is only a
+list of bookmark-source boards with a job count. Exporting and importing JSON and CSV exists (see above);
+nothing else is exported.
+
+### Search syntax, tags, custom stages
+
+Search is a plain case-insensitive substring match on title, company and notes. There are no saved filters,
+tags, categories or custom stages.
+
+### Reminders and background work
+
+Nothing runs in the background: no reminders, notifications, calendar integration or scheduled imports.
+The Gmail pull happens only when you press **Pull from Gmail**; nothing polls your inbox. The app only works
+while you are looking at it.
+
+### Editing your bookmarks
+
+The app never creates, moves, renames or deletes bookmarks. It only reads them.
+
+### Accounts, cloud, sync
+
+Single user, no login, no cloud sync, no server-side copies. The only copy is in this browser plus whatever
+backup files you export; no encryption beyond what your browser and your disk provide, no attachments or
+file uploads.
+
+### Packaging and mobile
+
+No installer, tray icon or auto-start, and no mobile app — just a local server and a page in your browser.

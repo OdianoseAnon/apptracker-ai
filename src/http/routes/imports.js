@@ -1,0 +1,115 @@
+/**
+ * The three read-only import endpoints. All of them answer a snapshot of plain
+ * JSON and leave the merging to the browser, which owns `localStorage`:
+ *
+ * - GET /api/imports/brave  reads the Brave bookmarks file.
+ * - GET /api/imports/gmail  reads the job-alert emails from Gmail, and only
+ *   when GMAIL_USER and GMAIL_APP_PASSWORD are configured; without them it
+ *   answers 501 GMAIL_NOT_CONFIGURED so the rest of the app is unaffected. A
+ *   rejected login answers 422 GMAIL_AUTH_FAILED with `authRequired: true`, so
+ *   the browser can degrade to the other alert paths without a red error.
+ * - GET /api/imports/alerts-file  reads the `apptracker-alerts.json` feed that
+ *   the optional Google Apps Script bridge produces, from JOBTRACKER_ALERTS_URL
+ *   (the web app's `/exec` address, one plain GET) or from JOBTRACKER_ALERTS_FILE
+ *   (a local synced copy; the URL wins when both are set). With neither set it
+ *   answers 501. Both sources are read-only.
+ *
+ * No run history, no database, nothing written anywhere.
+ */
+
+import { ImportError } from '../../domain/errors.js';
+import {
+  ALERTS_FEED_FILE_NAME,
+  isAlertsFeedConfigured,
+  isAlertsFeedUrlConfigured,
+  readAlertFeedSnapshot,
+  readAlertFeedUrlSnapshot,
+} from '../../import/alertFeedFile.js';
+import { readBraveSnapshot } from '../../import/braveSnapshot.js';
+import { isGmailConfigured, readGmailAlerts } from '../../import/gmailImap.js';
+import { sendJson } from '../router.js';
+
+/** The message the browser shows when the optional Gmail reader is not set up. */
+const GMAIL_NOT_CONFIGURED_MESSAGE = 'Gmail import is not configured. Add GMAIL_USER and GMAIL_APP_PASSWORD to a .env file in the project folder and restart the server.';
+
+/** The message the browser shows when neither feed source is configured. */
+const ALERTS_FILE_NOT_CONFIGURED_MESSAGE = `No alerts feed is configured. Set JOBTRACKER_ALERTS_URL to the Apps Script web app /exec address, or JOBTRACKER_ALERTS_FILE to a local ${ALERTS_FEED_FILE_NAME}, in .env and restart the server - or import alerts by hand.`;
+
+/**
+ * @param {import('../router.js').Router} router
+ * @param {{ config: {
+ *   bookmarksPath: string | null, folderPath: string,
+ *   alertsFeedPath?: string | null, alertsFeedUrl?: string | null, alertsFeedToken?: string | null,
+ *   gmail?: { user: string, appPassword: string, query?: string },
+ * } }} deps
+ * @returns {void}
+ */
+export function registerImportRoutes(router, { config }) {
+  router.add('GET', '/api/imports/brave', (ctx) => {
+    try {
+      const snapshot = readBraveSnapshot({
+        bookmarksPath: config.bookmarksPath,
+        folderPath: config.folderPath,
+      });
+      sendJson(ctx.res, 200, { snapshot });
+    } catch (err) {
+      if (err instanceof ImportError) {
+        sendJson(ctx.res, 422, { error: { code: 'IMPORT_FAILED', message: err.message } });
+        return;
+      }
+      throw err;
+    }
+  });
+
+  router.add('GET', '/api/imports/gmail', async (ctx) => {
+    const gmail = config.gmail ?? null;
+    if (!isGmailConfigured(gmail)) {
+      sendJson(ctx.res, 501, {
+        error: { code: 'GMAIL_NOT_CONFIGURED', message: GMAIL_NOT_CONFIGURED_MESSAGE },
+      });
+      return;
+    }
+    try {
+      const snapshot = await readGmailAlerts({ gmail });
+      sendJson(ctx.res, 200, { snapshot });
+    } catch (err) {
+      if (err instanceof ImportError) {
+        if (err.code === 'GMAIL_AUTH_FAILED') {
+          sendJson(ctx.res, 422, {
+            error: { code: 'GMAIL_AUTH_FAILED', message: err.message, authRequired: true },
+          });
+          return;
+        }
+        sendJson(ctx.res, 422, { error: { code: 'IMPORT_FAILED', message: err.message } });
+        return;
+      }
+      throw err;
+    }
+  });
+
+  router.add('GET', '/api/imports/alerts-file', async (ctx) => {
+    const feedPath = config.alertsFeedPath ?? null;
+    const feedUrl = config.alertsFeedUrl ?? null;
+    const useUrl = isAlertsFeedUrlConfigured(feedUrl);
+    if (!useUrl && !isAlertsFeedConfigured(feedPath)) {
+      sendJson(ctx.res, 501, {
+        error: { code: 'ALERTS_FILE_NOT_CONFIGURED', message: ALERTS_FILE_NOT_CONFIGURED_MESSAGE },
+      });
+      return;
+    }
+    try {
+      // The web app URL wins when both are configured: it is the bridge's latest export.
+      const snapshot = useUrl
+        ? await readAlertFeedUrlSnapshot({ feedUrl, token: config.alertsFeedToken ?? null })
+        : readAlertFeedSnapshot({ feedPath });
+      sendJson(ctx.res, 200, { snapshot });
+    } catch (err) {
+      if (err instanceof ImportError) {
+        sendJson(ctx.res, 422, { error: { code: 'IMPORT_FAILED', message: err.message } });
+        return;
+      }
+      throw err;
+    }
+  });
+}
+

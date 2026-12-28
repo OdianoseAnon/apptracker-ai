@@ -1,0 +1,71 @@
+{
+  "checksum": "fixture",
+  "version": 1,
+  "roots": {
+    "bookmark_bar": {
+      "type": "folder", "name": "Bookmarks bar", "id": "1",
+      "guid": "11111111-1111-4111-8111-000000000001", "date_added": "13442453476840876",
+      "children": [
+        { "type": "folder", "name": "jobs", "id": "6",
+          "guid": "11111111-1111-4111-8111-000000000002", "date_added": "13442465399389775",
+          "children": [
+            { "type": "url", "name": "Careers | Northwind", "id": "7",
+              "guid": "11111111-1111-4111-8111-000000000003", "date_added": "13442465399389775",
+              "url": "https://www.northwind.example/careers/#open-roles" },
+            { "type": "url", "name": "Backend Engineer", "id": "8",
+              "guid": "11111111-1111-4111-8111-000000000004", "date_added": "13442465399389775",
+              "url": "https://jobs.contoso.example/p/123" },
+            { "type": "folder", "name": "archive", "id": "9",
+              "guid": "11111111-1111-4111-8111-000000000005", "date_added": "13442465399389775",
+              "children": [
+                { "type": "url", "name": "Data Analyst", "id": "10",
+                  "guid": "11111111-1111-4111-8111-000000000006", "date_added": "13442465399389775",
+                  "url": "https://careers.fabrikam.example/roles?gh_jid=42" },
+                { "type": "url", "name": "", "id": "11",
+                  "guid": "11111111-1111-4111-8111-000000000007", "date_added": "13442465399389775",
+                  "url": "https://www.litware.example/jobs/qa" }
+              ] },
+            { "type": "folder", "name": "empty", "id": "12",
+              "guid": "11111111-1111-4111-8111-000000000008", "date_added": "13442465399389775",
+              "children": [] },
+            { "type": "folder", "name": "nochildren", "id": "13",
+              "guid": "11111111-1111-4111-8111-000000000009", "date_added": "13442465399389775" },
+            { "type": "url", "name": "Duplicate backend", "id": "14",
+              "guid": "11111111-1111-4111-8111-000000000010", "date_added": "13442465399389775",
+              "url": "https://jobs.contoso.example/p/123" },
+            { "type": "url", "name": "Bookmarklet", "id": "15",
+              "guid": "11111111-1111-4111-8111-000000000011", "date_added": "13442465399389775",
+              "url": "javascript:void(0)" },
+            { "type": "url", "name": "Local file", "id": "16",
+              "guid": "11111111-1111-4111-8111-000000000012", "date_added": "13442465399389775",
+              "url": "file:///C:/jobs/list.html" }
+          ] },
+        { "type": "folder", "name": "boards", "id": "20",
+          "guid": "11111111-1111-4111-8111-000000000015", "date_added": "13442453476840876",
+          "children": [
+            { "type": "url", "name": "Northwind", "id": "21",
+              "guid": "11111111-1111-4111-8111-000000000016", "date_added": "13442453476840876",
+              "url": "https://www.northwind.example/careers/" },
+            { "type": "url", "name": "Contoso Careers", "id": "22",
+              "guid": "11111111-1111-4111-8111-000000000017", "date_added": "13442453476840876",
+              "url": "https://www.contoso.example/jobs" },
+            { "type": "folder", "name": "LinkedIn", "id": "23",
+              "guid": "11111111-1111-4111-8111-000000000018", "date_added": "13442453476840876",
+              "children": [
+                { "type": "url", "name": "", "id": "24",
+                  "guid": "11111111-1111-4111-8111-000000000019", "date_added": "13442453476840876",
+                  "url": "https://www.linkedin.com/jobs/" }
+              ] },
+            { "type": "separator" },
+            { "type": "url", "name": "Bookmarklet", "id": "25",
+              "guid": "11111111-1111-4111-8111-000000000020", "date_added": "13442453476840876",
+              "url": "javascript:void(0)" }
+          ] }
+      ]
+    },
+    "other": { "type": "folder", "name": "Other bookmarks", "id": "2",
+      "guid": "11111111-1111-4111-8111-000000000013", "date_added": "13442453476840876", "children": [] },
+    "synced": { "type": "folder", "name": "Mobile bookmarks", "id": "3",
+      "guid": "11111111-1111-4111-8111-000000000014", "date_added": "13442453476840876", "children": [] }
+  }
+}
