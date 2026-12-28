@@ -45,6 +45,16 @@ import {
 import { parseAlertText } from './src/domain/alertParser.js';
 import { parseEmailMessage } from './src/domain/emailMessage.js';
 import { daysSince, daysUntil } from './src/domain/dates.js';
+import { STAGE_LABELS } from './src/domain/stages.js';
+import {
+  COLUMN_FILTER_OPERATOR_LABELS,
+  columnFilterKindOf,
+  columnFilterNeedsValue,
+  columnFilterOperatorsFor,
+  columnFilterValueHint,
+  contractText,
+  normalizeColumnFilters,
+} from './src/domain/columnFilters.js';
 import { US_CITY_STATES } from './src/domain/usLocations.js';
 
 const state = {
@@ -62,6 +72,10 @@ const state = {
   view: 'cards',
   hiddenColumns: new Set(),
   columnsOpen: false,
+  /** One condition per table column, keyed by column id: `{ op, value }`. */
+  columnFilters: {},
+  /** The column id whose condition menu is open, or null. */
+  columnMenu: null,
   moreFiltersOpen: false,
   /** The ☰ Menu drawer: every secondary action lives behind it. */
   menuOpen: false,
@@ -124,6 +138,9 @@ const DEFAULT_HIDDEN_COLUMNS = Object.freeze([
 
 /** JSON object of `columnId -> px` widths dragged on the table headers. */
 const COL_WIDTHS_KEY = 'appTracker.colWidths';
+
+/** JSON object of `columnId -> { op, value }` conditions set in the column headers. */
+const COLUMN_FILTERS_KEY = 'appTracker.columnFilters';
 
 /** Fraction of the workspace the card list keeps in Cards mode (0.2-0.8). */
 const SPLIT_KEY = 'appTracker.splitRatio';
@@ -242,10 +259,13 @@ function cacheDom() {
   dom.listEmpty = document.getElementById('list-empty');
   dom.tableView = document.getElementById('table-view');
   dom.table = document.getElementById('jobs-table');
+  dom.tableWrap = document.getElementById('table-wrap');
   dom.tableHead = document.getElementById('jobs-table-head');
   dom.tableBody = document.getElementById('jobs-table-body');
   dom.tableEmpty = document.getElementById('table-empty');
   dom.colRefs = new Map();
+  /** The open condition menu, which lives on the page body instead of the table. */
+  dom.columnMenu = null;
   dom.detailPane = document.getElementById('detail-pane');
 }
 
@@ -335,10 +355,9 @@ function hostOf(url) {
   return parsed.hostname;
 }
 
-/** @param {string} stageId @returns {string} */
+/** @param {string} stageId @returns {string} the human label, or the id when unknown */
 function stageLabel(stageId) {
-  const stage = state.meta.stages.find((item) => item.id === stageId);
-  return stage ? stage.label : stageId;
+  return STAGE_LABELS[stageId] ?? stageId;
 }
 
 /**
@@ -354,6 +373,11 @@ function extraFiltersActive() {
     || state.filters.deadline !== '';
 }
 
+/** @returns {boolean} true when a column header carries a condition */
+function columnFiltersActive() {
+  return Object.keys(state.columnFilters).length > 0;
+}
+
 /** @returns {boolean} true when any filter is narrowing the list */
 function filtersActive() {
   return state.filters.stage !== ''
@@ -362,6 +386,7 @@ function filtersActive() {
     || state.filters.location.trim() !== ''
     || state.filters.salaryRange !== ''
     || state.filters.optCpt !== ''
+    || columnFiltersActive()
     || extraFiltersActive();
 }
 
@@ -729,7 +754,7 @@ function loadBoards() {
  */
 function loadJobs(options = {}) {
   try {
-    state.jobs = listJobs(state.data, { ...state.filters, archive: archiveFilter() });
+    state.jobs = listJobs(state.data, { ...state.filters, columnFilters: state.columnFilters, archive: archiveFilter() });
     clearErrorBanner('jobs');
   } catch (error) {
     reportError(error, 'jobs');
@@ -927,6 +952,10 @@ function wireEvents() {
       && !dom.menuDrawer.contains(event.target) && event.target !== dom.menuToggle) {
       closeMenu();
     }
+    if (state.columnMenu !== null) {
+      const target = event.target instanceof Element ? event.target : null;
+      if (target === null || target.closest('.col-filter') === null) closeColumnMenu();
+    }
     if (!state.columnsOpen) return;
     if (event.target instanceof Node && dom.columnsMenu.contains(event.target)) return;
     state.columnsOpen = false;
@@ -934,11 +963,17 @@ function wireEvents() {
   });
   dom.viewCards.addEventListener('click', () => setView('cards'));
   dom.viewTable.addEventListener('click', () => setView('table'));
+  dom.tableWrap.addEventListener('scroll', () => closeColumnMenu());
+  window.addEventListener('resize', () => closeColumnMenu());
   wireSplitter();
   document.addEventListener('keydown', (event) => {
     if (event.key !== 'Escape' || event.defaultPrevented) return;
     if (state.menuOpen) {
       closeMenu();
+      return;
+    }
+    if (state.columnMenu !== null) {
+      closeColumnMenu();
       return;
     }
     if (state.columnsOpen) {
@@ -992,9 +1027,11 @@ function renderList() {
     dom.jobsList.hidden = true;
     dom.listEmpty.hidden = true;
     dom.tableView.hidden = false;
+    // The header is drawn even when nothing matches, so the condition menu of a
+    // column that emptied the list stays one click away.
+    renderTable();
     dom.tableEmpty.hidden = !empty;
     if (empty) dom.tableEmpty.appendChild(emptyStateBlock(filtersActive(), state.archiveView));
-    else renderTable();
     return;
   }
 
@@ -1035,6 +1072,7 @@ function setView(view) {
   if (next === state.view) return;
   state.view = next;
   state.columnsOpen = false;
+  state.columnMenu = null;
   if (next === 'table') state.inspectorOpen = false;
   try {
     window.localStorage.setItem(VIEW_KEY, next);
@@ -1074,6 +1112,51 @@ function saveHiddenColumns() {
     window.localStorage.setItem(HIDDEN_COLUMNS_KEY, JSON.stringify([...state.hiddenColumns]));
   } catch {
     // Storage is unavailable: the choice lasts for this page view.
+  }
+}
+
+/**
+ * The header conditions stored by an earlier visit. Every entry is checked on
+ * its own by the shared rules, so one that names a column or a rule the table
+ * no longer offers is dropped instead of narrowing the list unexplained.
+ * @param {string | null} raw the JSON stored under COLUMN_FILTERS_KEY
+ * @returns {Record<string, { op: string, value: string | number }>}
+ */
+function parseColumnFilters(raw) {
+  if (typeof raw !== 'string' || raw === '') return {};
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return {};
+  }
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+  const kept = {};
+  for (const [columnId, condition] of Object.entries(parsed)) {
+    try {
+      Object.assign(kept, normalizeColumnFilters({ [columnId]: condition }));
+    } catch {
+      // A condition this table can no longer apply is left out.
+    }
+  }
+  return kept;
+}
+
+/** @returns {Record<string, { op: string, value: string | number }>} the header conditions to apply on load */
+function readColumnFilters() {
+  try {
+    return parseColumnFilters(window.localStorage.getItem(COLUMN_FILTERS_KEY));
+  } catch {
+    return {};
+  }
+}
+
+/** Persist the header conditions; failures only cost them on reload. */
+function saveColumnFilters() {
+  try {
+    window.localStorage.setItem(COLUMN_FILTERS_KEY, JSON.stringify(state.columnFilters));
+  } catch {
+    // Storage is unavailable: the conditions last for this page view.
   }
 }
 
@@ -1678,6 +1761,216 @@ function columnResizer(column) {
 }
 
 /**
+ * @param {string} columnId
+ * @returns {string} the header wording of a table column, or the id when the column is not listed
+ */
+function columnLabelOf(columnId) {
+  const columns = Array.isArray(state.meta.tableColumns) ? state.meta.tableColumns : [];
+  const column = columns.find((item) => item.id === columnId);
+  return column !== undefined && typeof column.label === 'string' ? column.label : columnId;
+}
+
+/**
+ * @param {string} columnId
+ * @returns {string} the active condition in words, for the header tooltip, or "" when there is none
+ */
+function columnConditionText(columnId) {
+  const condition = state.columnFilters[columnId];
+  if (condition === undefined) return '';
+  const rule = COLUMN_FILTER_OPERATOR_LABELS[condition.op] ?? condition.op;
+  return condition.value === '' ? rule : `${rule} ${condition.value}`;
+}
+
+/**
+ * The small button on a header that opens its condition menu. It is marked and
+ * names the condition once one is active, so a narrowing rule can always be
+ * seen on the column it belongs to.
+ * @param {{ id: string, label: string }} column
+ * @returns {HTMLElement}
+ */
+function columnConditionButton(column) {
+  const active = state.columnFilters[column.id] !== undefined;
+  const open = state.columnMenu === column.id;
+  const label = columnLabelOf(column.id);
+  const button = el('button', {
+    className: active ? 'th-condition is-active' : 'th-condition',
+    text: '▾',
+    attrs: {
+      type: 'button',
+      'aria-haspopup': 'dialog',
+      'aria-expanded': open ? 'true' : 'false',
+      'aria-label': active ? `Filter ${label}: ${columnConditionText(column.id)}` : `Filter ${label}`,
+    },
+  });
+  button.title = active ? `${label} column: ${columnConditionText(column.id)}` : `Filter ${label}`;
+  button.addEventListener('click', (event) => {
+    event.stopPropagation();
+    toggleColumnMenu(column.id);
+  });
+  return button;
+}
+
+/**
+ * The condition menu a header opens: the rules the column offers, a value box
+ * that fits the column's kind, and Clear once a condition is set. The menu is
+ * rebuilt from `state.columnFilters`, so it always shows what the list shows.
+ * @param {{ id: string, label: string }} column
+ * @returns {HTMLElement}
+ */
+function columnConditionMenu(column) {
+  const condition = state.columnFilters[column.id] ?? null;
+  const label = columnLabelOf(column.id);
+  const kind = columnFilterKindOf(column.id);
+  const menu = el('div', {
+    className: 'col-filter',
+    attrs: { role: 'dialog', 'aria-label': `${label} condition` },
+  });
+
+  const opSelect = el('select', {
+    className: 'col-filter-op',
+    attrs: { 'aria-label': `${label} rule` },
+  });
+  opSelect.appendChild(el('option', { text: 'No condition', attrs: { value: '' } }));
+  for (const operator of columnFilterOperatorsFor(column.id)) {
+    opSelect.appendChild(el('option', { text: operator.label, attrs: { value: operator.id } }));
+  }
+  opSelect.value = condition === null ? '' : condition.op;
+
+  const input = el('input', {
+    className: 'col-filter-value',
+    attrs: {
+      type: kind === 'date' ? 'date' : ((kind === 'number' || kind === 'money') ? 'number' : 'text'),
+      'aria-label': `${label} value`,
+    },
+  });
+  if (kind === 'number' || kind === 'money') input.setAttribute('step', 'any');
+  input.value = condition === null ? '' : String(condition.value);
+
+  const opRow = el('label', { className: 'col-filter-row' });
+  opRow.appendChild(el('span', { text: 'Rule' }));
+  opRow.appendChild(opSelect);
+  const valueRow = el('label', { className: 'col-filter-row' });
+  valueRow.appendChild(el('span', { text: 'Value' }));
+  valueRow.appendChild(input);
+  valueRow.hidden = opSelect.value === '' || !columnFilterNeedsValue(opSelect.value);
+  menu.appendChild(opRow);
+  menu.appendChild(valueRow);
+
+  opSelect.addEventListener('change', () => {
+    const picked = opSelect.value;
+    if (picked === '') {
+      removeColumnCondition(column.id);
+      return;
+    }
+    const needsValue = columnFilterNeedsValue(picked);
+    valueRow.hidden = !needsValue;
+    if (!needsValue) {
+      applyColumnCondition(column.id, picked, '');
+      return;
+    }
+    if (input.value.trim() === '') input.focus();
+    else applyColumnCondition(column.id, picked, input.value);
+  });
+  input.addEventListener('change', () => {
+    if (opSelect.value === '') return;
+    if (input.value.trim() === '') {
+      removeColumnCondition(column.id);
+      return;
+    }
+    applyColumnCondition(column.id, opSelect.value, input.value);
+  });
+
+  if (condition !== null) {
+    const clear = el('button', {
+      className: 'button col-filter-clear',
+      text: 'Clear',
+      attrs: { type: 'button' },
+    });
+    clear.addEventListener('click', (event) => {
+      event.stopPropagation();
+      removeColumnCondition(column.id);
+    });
+    menu.appendChild(clear);
+  }
+  return menu;
+}
+
+/**
+ * Draw the open condition menu under its header button. The menu hangs off the
+ * page body with a fixed position, so the scrolling box of the table can never
+ * clip it and a short list still shows the whole menu.
+ */
+function renderColumnMenu() {
+  if (dom.columnMenu !== null) {
+    dom.columnMenu.remove();
+    dom.columnMenu = null;
+  }
+  if (state.columnMenu === null) return;
+  const columns = Array.isArray(state.meta.tableColumns) ? state.meta.tableColumns : [];
+  const column = columns.find((item) => item.id === state.columnMenu);
+  if (column === undefined) return;
+  const button = dom.tableHead.querySelector(`th[data-col="${column.id}"] .th-condition`);
+  if (button === null) return;
+  const menu = columnConditionMenu(column);
+  const box = button.getBoundingClientRect();
+  const left = Math.max(8, Math.min(box.left, window.innerWidth - 248));
+  menu.style.left = `${Math.round(left)}px`;
+  menu.style.top = `${Math.round(box.bottom + 4)}px`;
+  document.body.appendChild(menu);
+  dom.columnMenu = menu;
+}
+
+/** @param {string} columnId open that column's condition menu, or close it when it is already open */
+function toggleColumnMenu(columnId) {
+  state.columnMenu = state.columnMenu === columnId ? null : columnId;
+  renderList();
+}
+
+/** Close the open condition menu, if there is one. */
+function closeColumnMenu() {
+  if (state.columnMenu === null) return;
+  state.columnMenu = null;
+  renderList();
+}
+
+/**
+ * Put one condition into the view state and repaint the list. A value the rules
+ * of the column refuse (a salary that is not an amount, a day that is not a
+ * date) is reported in the banner and leaves the list as it was; an empty value
+ * clears the condition.
+ * @param {string} columnId
+ * @param {string} op the rule the menu has selected
+ * @param {string} rawValue the text of the value box
+ */
+function applyColumnCondition(columnId, op, rawValue) {
+  clearErrorBanner();
+  let condition;
+  try {
+    condition = normalizeColumnFilters({ [columnId]: { op, value: rawValue } })[columnId] ?? null;
+  } catch {
+    const hint = columnFilterValueHint(columnFilterKindOf(columnId));
+    showBanner(`${columnLabelOf(columnId)} needs ${hint}.`, 'error', 'jobs');
+    return;
+  }
+  if (condition === null) {
+    removeColumnCondition(columnId);
+    return;
+  }
+  state.columnFilters[columnId] = condition;
+  saveColumnFilters();
+  loadJobs();
+}
+
+/** @param {string} columnId drop the condition on that column and repaint the list */
+function removeColumnCondition(columnId) {
+  clearErrorBanner();
+  if (!(columnId in state.columnFilters)) return;
+  delete state.columnFilters[columnId];
+  saveColumnFilters();
+  loadJobs();
+}
+
+/**
  * The compact ✕ every row carries in both views, so one saved job can be removed
  * without opening it. It asks first, exactly like the Delete button in the
  * detail pane, and the Archive view says "permanently" in its question.
@@ -1705,21 +1998,25 @@ function renderTable() {
 
   const headRow = el('tr');
   for (const column of columns) {
-    const label = typeof column.label === 'string' ? column.label : '';
+    const label = columnLabelOf(column.id);
     const th = el('th', { attrs: { scope: 'col' } });
     th.dataset.col = column.id;
+    const head = el('div', { className: 'th-head' });
     if (columnSortOf(column.id) === '') {
-      th.textContent = label;
+      head.appendChild(el('span', { className: 'th-label', text: label }));
     } else {
       th.setAttribute('aria-sort', columnSortState(column.id));
       const button = el('button', { className: 'th-sort', text: label, attrs: { type: 'button' } });
       button.addEventListener('click', () => pickColumnSort(column.id));
-      th.appendChild(button);
+      head.appendChild(button);
     }
+    head.appendChild(columnConditionButton(column));
+    th.appendChild(head);
     th.appendChild(columnResizer(column));
     headRow.appendChild(th);
   }
   dom.tableHead.appendChild(headRow);
+  renderColumnMenu();
 
   for (const job of state.jobs) {
     const row = el('tr');
@@ -1887,15 +2184,6 @@ function boardValue(job, board) {
     text: board,
     attrs: { href: url, target: '_blank', rel: 'noopener noreferrer' },
   });
-}
-
-/**
- * @param {any} job
- * @returns {string} "Yes (12m)", "Yes" or "No"
- */
-function contractText(job) {
-  if (job.isContract !== true) return 'No';
-  return job.contractDurationMonths === 12 ? 'Yes (12m)' : 'Yes';
 }
 
 /**
@@ -3336,6 +3624,7 @@ async function boot() {
   state.theme = currentTheme();
   state.view = readStoredView();
   state.hiddenColumns = readHiddenColumns();
+  state.columnFilters = readColumnFilters();
   state.colWidths = readColWidths();
   state.splitRatio = readSplitRatio();
   wireEvents();

@@ -107,6 +107,7 @@ test('the page, its modules and the shared rule modules are served with the righ
       '/src/domain/dates.js',
       '/src/domain/stages.js',
       '/src/domain/salary.js',
+      '/src/domain/columnFilters.js',
       '/src/domain/usLocations.js',
       '/src/domain/emailMessage.js',
       '/src/domain/alertParser.js',

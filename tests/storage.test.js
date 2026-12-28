@@ -726,6 +726,53 @@ test('listJobs filters by location and salary range, and rejects an unknown brac
     'the dropdown is capped at $200K, so a $200K+ bracket is refused');
 });
 
+test('listJobs applies the column conditions beside the filters in the bar and refuses a bad rule', () => {
+  const data = emptyData();
+  createJob(data, { title: 'Austin analyst', location: 'Austin, TX', salary: '$130K–$145K', minYearsExp: 2 }, T1);
+  createJob(data, { title: 'Remote hourly', location: 'Remote', salary: '$45/hr', isContract: true, minYearsExp: 1 }, T2);
+  createJob(data, { title: 'No pay stated', salary: 'DOE', location: 'Seattle, WA' }, T3);
+  const archived = createJob(data, { title: 'Archived one', salary: '$160K', minYearsExp: 5 }, T3);
+  updateJob(data, archived.id, { stage: 'rejected' }, T3);
+
+  const titles = (filters) => listJobs(data, filters).map((job) => job.title).sort();
+  assert.deepEqual(titles({ columnFilters: { salary: { op: 'atLeast', value: '120000' } } }), ['Austin analyst']);
+  assert.deepEqual(titles({ columnFilters: { salary: { op: 'lessThan', value: '100000' } } }), ['Remote hourly']);
+  assert.deepEqual(titles({ columnFilters: { salary: { op: 'isNotEmpty' } } }),
+    ['Austin analyst', 'No pay stated', 'Remote hourly'], 'DOE is text in the cell');
+  assert.deepEqual(titles({ columnFilters: { location: { op: 'contains', value: 'austin' } } }), ['Austin analyst']);
+  assert.deepEqual(titles({ columnFilters: { deadline: { op: 'isEmpty' } } }),
+    ['Austin analyst', 'No pay stated', 'Remote hourly']);
+
+  assert.deepEqual(
+    titles({ q: 'analyst', columnFilters: { salary: { op: 'atLeast', value: '100k' } } }),
+    ['Austin analyst'],
+    'a condition narrows the list the search already narrowed',
+  );
+  assert.deepEqual(
+    titles({ q: 'remote', columnFilters: { salary: { op: 'atLeast', value: '100k' } } }),
+    [],
+  );
+  assert.deepEqual(
+    titles({ columnFilters: { minYearsExp: { op: 'atLeast', value: 1 }, isContract: { op: 'equals', value: 'yes' } } }),
+    ['Remote hourly'],
+    'two conditions must both hold',
+  );
+  assert.deepEqual(
+    titles({ columnFilters: { minYearsExp: { op: 'atLeast', value: 5 } }, archive: 'only' }),
+    ['Archived one'],
+    'the Archive view keeps the conditions and lists the rejected rows',
+  );
+
+  assert.equal(thrownBy(() => listJobs(data, { columnFilters: { nope: { op: 'contains', value: 'x' } } })).field,
+    'columnFilters');
+  assert.equal(thrownBy(() => listJobs(data, { columnFilters: { title: { op: 'atLeast', value: 3 } } })).field,
+    'columnFilters');
+  assert.equal(thrownBy(() => listJobs(data, { columnFilters: { salary: { op: 'atLeast', value: 'lots' } } })).field,
+    'columnFilters');
+  const refused = thrownBy(() => listJobs(data, { columnFilters: { salary: { op: 'atLeast', value: 'lots' } } }));
+  assert.match(refused.message, /columnFilters\.salary\.value/);
+});
+
 test('a Rejected job leaves the active list, stays in storage and answers the Archive view', () => {
   const data = emptyData();
   const kept = createJob(data, { title: 'Still active', stage: 'applied' }, T1);

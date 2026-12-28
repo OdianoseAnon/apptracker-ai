@@ -911,6 +911,7 @@ textarea {
 #table-wrap {
   overflow: auto;
   max-height: calc(100vh - 240px);
+  min-height: 220px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--bg);
@@ -934,7 +935,29 @@ textarea {
   padding-right: 14px;
   white-space: nowrap;
   overflow: hidden;
+}
+
+/* The header wording keeps its ellipsis inside the head row, beside the
+   condition button. */
+.th-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  overflow: hidden;
+}
+
+.th-label,
+.th-head .th-sort {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.th-label {
+  font-weight: 600;
 }
 
 #jobs-table thead th[aria-sort="ascending"],
@@ -1121,6 +1144,73 @@ textarea {
 
 .th-sort {
   font-weight: 600;
+}
+
+/* The condition button on a header: quiet until a rule is active, then filled
+   so a narrowing condition is visible on the column it belongs to. */
+.th-condition {
+  flex: 0 0 auto;
+  font: inherit;
+  font-size: 11px;
+  line-height: 1.4;
+  padding: 0 4px;
+  color: var(--muted);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+.th-condition:hover,
+.th-condition[aria-expanded="true"] {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.th-condition.is-active {
+  color: var(--on-accent);
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+/* The condition menu: a rule select, a value box that suits the column and a
+   Clear button. It hangs off the page body at a fixed position taken from the
+   header button, so the scroll box of the table never clips it. */
+.col-filter {
+  position: fixed;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  width: 240px;
+  max-width: calc(100vw - 16px);
+  padding: var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--panel);
+  box-shadow: 0 18px 48px rgba(15, 23, 42, 0.32);
+  white-space: normal;
+  font-weight: 400;
+  text-align: left;
+}
+
+.col-filter-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.col-filter-row select,
+.col-filter-row input {
+  font-size: 13px;
+}
+
+.col-filter-clear {
+  align-self: flex-start;
+  padding: var(--space-1) var(--space-2);
+  font-size: 12px;
 }
 
 .col-resizer {

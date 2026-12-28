@@ -432,6 +432,22 @@ is kept in `localStorage` under `appTracker.view`.
   under `appTracker.hiddenColumns`; until that key is first written the table leaves out `Posted`,
   `Deadline`, `Exp (yrs)`, `Contract` and `Responsibilities`, so a new table shows the eight columns that
   matter at a glance and the rest stay one click away.
+- **Column conditions**: every header carries a small `▾` button beside its label that opens a condition menu
+  for that column. Text columns (`Position`, `Board`, `Job Link`, `Location`, `Contract`, `OPT/CPT`,
+  `Sponsors`, `Stage`, `Responsibilities`) offer `contains`, `equals`, `starts with`, `is empty` and
+  `is not empty`; `Salary` and `Exp (yrs)` offer `equals`, `is greater than`, `is less than`, `is at least`,
+  `is at most` and the two empty rules; `Posted` and `Deadline` offer `is on`, `is before`, `is after` and the
+  two empty rules. The value box follows the column: a text box for text, a number box for money and years
+  (`120k`, `$120,000` and `120000` are one amount) and a date picker for the two date columns. The button
+  fills in while a condition is active and its tooltip names the condition; `Clear` or `No condition` removes
+  it. Conditions combine with each other and with the filters in the bar, apply in Cards and Table, follow the
+  Archive view and travel into the CSV export, which carries the list on screen. They are kept in
+  `localStorage` under `appTracker.columnFilters`, and a stored condition whose column or rule is no longer
+  known is dropped on load rather than narrowing the list unexplained. A salary cell that says `DOE` counts
+  as filled for `is not empty` but matches no numeric comparison, `Sponsors` compares the label the cell
+  shows (`Unlikely`), and hiding a column keeps its condition: tick the column back to see or clear it. The
+  rules and the value each column compares live in `src/domain/columnFilters.js`, which the page and
+  `public/storage.js` both import.
 - **Panes**: in Cards mode a vertical splitter between the list and the detail pane trades width between them
   (drag it, or focus it and use `←` / `→`, `Home`, `End`); the ratio is kept in `localStorage` under
   `appTracker.splitRatio`.
@@ -492,10 +508,10 @@ which reads the posting pages the browser hands it and keeps nothing:
 | `/api/imports/alerts-file` | `{ "snapshot": { "source": "alerts_url", "urlHost", "exportedAt", "messageCount", "sizeBytes", "feed" } }` when the Apps Script web app URL is configured (or `"source": "alerts_file"` with `"fileName"` for a local copy; `feed` is the raw `apptracker-alerts.json` text the browser parses), `501 ALERTS_FILE_NOT_CONFIGURED` while neither `JOBTRACKER_ALERTS_URL` nor `JOBTRACKER_ALERTS_FILE` is set, or `422 IMPORT_FAILED` when the feed is missing, unreachable, too large, not JSON or has no `messages` list |
 | `/api/imports/job-pages` (`POST`) | takes `{ "urls": ["https://example.com/job/1"] }`, at most `MAX_BATCH_URLS` (12) links, and answers `{ "results": [{ "url", "ok", "reason", "board", "salaryRange", "salaryMin", "salaryMax", "authorization" }] }`, one entry per link in the order it was sent; `400 VALIDATION_ERROR` (with `field: "urls"`) for a malformed body or a longer list. A page that answered 403, timed out or was not HTML comes back with `ok: false` and its reason, never as a failed request |
 
-Everything else is static: `/`, `/app.js`, `/storage.js`, `/styles.css`, `/seed.json`, and the eight rule
-modules `/src/domain/{boards,url,dates,stages,salary,usLocations,alertParser,emailMessage}.js` that the browser
-imports and the Node tests import from `src/domain/` directly. Any other path, and any other `POST`, `PATCH`
-or `DELETE`, is a `404`.
+Everything else is static: `/`, `/app.js`, `/storage.js`, `/styles.css`, `/seed.json`, and the nine rule
+modules `/src/domain/{boards,url,dates,stages,salary,usLocations,alertParser,emailMessage,columnFilters}.js`
+that the browser imports and the Node tests import from `src/domain/` directly. Any other path, and any other
+`POST`, `PATCH` or `DELETE`, is a `404`.
 There is no `/api/jobs`: the page reads and writes its own storage.
 
 ## Layout
@@ -505,7 +521,7 @@ src/main.js            entry point: config, listen, shutdown (no database, no st
 src/server.js          createServer({ config }) + the fixed list of files it will serve
 src/config.js          environment variables plus the optional, read-only .env file
 src/http/              router, error envelope, /api/health and the four /api/imports/* routes
-src/domain/            stages, errors, URL, date, salary, US locations, boards, alert parser and .eml reader (shared with the browser)
+src/domain/            stages, errors, URL, date, salary, US locations, boards, column conditions, alert parser and .eml reader (shared with the browser)
 src/import/            the read-only bookmarks reader, the read-only Gmail IMAP reader, the read-only alerts-feed reader and the read-only posting-page reader
 public/index.html      the page, its inline theme script, the header with the ☰ Menu drawer and the manual alert dialog
 public/app.js          the UI: rendering, events, imports (Brave, alerts, Gmail, alerts feed), export, wipe
@@ -513,7 +529,7 @@ public/storage.js      the data layer: the document in localStorage, validation,
 public/styles.css      both themes, the board tints, no framework, no build
 public/seed.json       the one-time import payload from the old database - delete when done
 .env.example           the optional configuration keys, with comments (copy to .env, which is git-ignored)
-tests/                 twenty node:test files and the synthetic bookmarks fixture
+tests/                 twenty-one node:test files and the synthetic bookmarks fixture
 docs/apps-script/      Code.gs, the optional Google Apps Script bridge that writes apptracker-alerts.json to Drive and serves it as a JSON web app
 docs/                  the v1 specification and roadmap; docs/epic/ is superseded by the browser-storage pivot
 ```
@@ -577,8 +593,9 @@ nothing else is exported.
 
 ### Search syntax, tags, custom stages
 
-Search is a plain case-insensitive substring match on title, company and notes. There are no saved filters,
-tags, categories or custom stages.
+Search is a plain case-insensitive substring match on title, company and notes. There are no named saved
+filter sets, tags, categories or custom stages; the column conditions are view state and are kept across
+reloads (see the table view section).
 
 ### Reminders and background work
 

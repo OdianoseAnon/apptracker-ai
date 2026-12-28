@@ -42,6 +42,7 @@ const SERVER_FILES = [
   'src/import/jobPageIngest.js',
   'src/domain/alertParser.js',
   'src/domain/boards.js',
+  'src/domain/columnFilters.js',
   'src/domain/dates.js',
   'src/domain/emailMessage.js',
   'src/domain/errors.js',

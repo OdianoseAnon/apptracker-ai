@@ -460,7 +460,7 @@ test('a Rejected job is archived out of the active list and comes back through t
     'function setArchiveView(open)',
     'function archiveFilter()',
     "return state.archiveView ? 'only' : '';",
-    'state.jobs = listJobs(state.data, { ...state.filters, archive: archiveFilter() });',
+    'state.jobs = listJobs(state.data, { ...state.filters, columnFilters: state.columnFilters, archive: archiveFilter() });',
     'state.boards = listBoards(state.data, { archive: archiveFilter() });',
     "dom.archiveToggle.addEventListener('click', () => setArchiveView(!state.archiveView));",
     "dom.archiveExit.addEventListener('click', () => setArchiveView(false));",
@@ -613,5 +613,70 @@ test('a pull reads the posting pages of the rows it just inserted and the merge 
   assert.ok(batchLoop[0].includes('} catch {'), 'a failed batch leaves the merge that already happened alone');
   assert.ok(batchLoop[0].indexOf('persist()') > batchLoop[0].indexOf('applyJobPageFacts'),
     'nothing is saved until some row was filled in');
+});
+
+test('each table header opens a condition menu that writes to the view state and reloads the list', () => {
+  const store = fs.readFileSync(path.join(HERE, '..', 'public', 'storage.js'), 'utf8');
+
+  assert.ok(JS.includes("from './src/domain/columnFilters.js'"), 'the page shares the column rules');
+  assert.ok(store.includes("from '../src/domain/columnFilters.js'"), 'the data layer shares the column rules');
+  assert.equal(JS.includes('function contractText('), false,
+    'the contract wording has one definition, in the shared module');
+  for (const op of ['contains', 'startsWith', 'atLeast', 'atMost', 'before', 'after', 'isNotEmpty']) {
+    assert.equal(JS.includes(`'${op}'`), false, `the page never hard-codes the ${op} rule`);
+  }
+
+  assert.ok(JS.includes("const COLUMN_FILTERS_KEY = 'appTracker.columnFilters';"));
+  assert.ok(JS.includes("window.localStorage.setItem(COLUMN_FILTERS_KEY, JSON.stringify(state.columnFilters))"),
+    'the conditions persist under their own key');
+  assert.ok(JS.includes('state.columnFilters = readColumnFilters();'), 'the conditions come back on load');
+  assert.ok(JS.includes('columnFilters: state.columnFilters,'), 'listJobs receives the conditions');
+  assert.ok(JS.includes('function columnFiltersActive()'));
+  assert.match(JS, /renderTable\(\);\s+dom\.tableEmpty\.hidden = !empty;/,
+    'the header stays on screen when a condition empties the table, so its menu can still be reached');
+  assert.equal(JS.includes('else renderTable();'), false, 'the table is drawn whether or not any row matches');
+  assert.ok(JS.includes('|| columnFiltersActive()'), 'an empty "No matches" page explains a header condition too');
+
+  for (const name of [
+    'parseColumnFilters', 'readColumnFilters', 'saveColumnFilters', 'columnFiltersActive',
+    'columnLabelOf', 'columnConditionText', 'columnConditionButton', 'columnConditionMenu',
+    'renderColumnMenu', 'toggleColumnMenu', 'closeColumnMenu', 'applyColumnCondition',
+    'removeColumnCondition',
+  ]) {
+    assert.ok(JS.includes(`function ${name}(`), `app.js must define ${name}`);
+  }
+  for (const call of [
+    'head.appendChild(columnConditionButton(column));',
+    'renderColumnMenu();',
+    'document.body.appendChild(menu);',
+    'dom.columnMenu = menu;',
+    "dom.tableWrap.addEventListener('scroll', () => closeColumnMenu());",
+    "for (const operator of columnFilterOperatorsFor(column.id)) {",
+    "opSelect.appendChild(el('option', { text: 'No condition', attrs: { value: '' } }));",
+    'columnFilterNeedsValue(picked)',
+    "text: 'Clear',",
+    'event.stopPropagation();',
+    'toggleColumnMenu(column.id);',
+    "if (target === null || target.closest('.col-filter') === null) closeColumnMenu();",
+    'state.columnMenu = null;',
+    'const hint = columnFilterValueHint(columnFilterKindOf(columnId));',
+    "showBanner(`${columnLabelOf(columnId)} needs ${hint}.`, 'error', 'jobs');",
+    'normalizeColumnFilters({ [columnId]: { op, value: rawValue } })',
+    "const kept = {};",
+    'Object.assign(kept, normalizeColumnFilters({ [columnId]: condition }));',
+  ]) {
+    assert.ok(JS.includes(call), `app.js must contain ${call}`);
+  }
+  assert.ok(JS.includes('  columnFilters: {},'), 'the conditions live in the view state');
+  assert.ok(JS.includes('  columnMenu: null,'), 'the open menu is part of the view state');
+
+  assert.ok(CSS.includes('.th-head {'), 'the header text keeps its own clipping box');
+  assert.ok(CSS.includes('.th-condition {'), 'the condition button is styled');
+  assert.ok(CSS.includes('.th-condition.is-active'), 'an active condition is marked on the header');
+  assert.ok(CSS.includes('.col-filter {'), 'the condition menu is styled');
+  assert.match(CSS, /\.col-filter \{(?:[^}]*\n)*?[^}]*position: fixed;/,
+    'the menu hangs off the page body so the table scroll box cannot clip it');
+  assert.equal(JS.includes('th.appendChild(columnConditionMenu(column))'), false,
+    'the menu never sits inside the scrolling table');
 });
 

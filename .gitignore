@@ -8,3 +8,4 @@ tmp-edge-profile/
 
 # Local decision log: stays on this machine and never reaches GitHub.
 docs/phase3-decisions.md
+docs/phase4-decisions.md

@@ -15,9 +15,17 @@
 
 import { isPlaceholderTitle, parseAlertText } from '../src/domain/alertParser.js';
 
-import { STAGES, isStage } from '../src/domain/stages.js';
+import { STAGES, STAGE_LABELS, isStage } from '../src/domain/stages.js';
 import { normalizeJobUrl, deriveCompany } from '../src/domain/url.js';
 import { daysSince, daysUntil, isValidDateOnly, todayLocalDate, nowIso } from '../src/domain/dates.js';
+import {
+  ColumnFilterError,
+  OPT_CPT_LABELS,
+  SPONSORSHIP_LABELS,
+  contractText,
+  matchesColumnFilters,
+  normalizeColumnFilters,
+} from '../src/domain/columnFilters.js';
 import {
   CUSTOM_BOARD_KEY,
   MAX_BOARD_URL,
@@ -31,7 +39,7 @@ import {
 import { annualSalaryOf, SALARY_RANGES, salaryRangeOf, salaryRangeIncludes } from '../src/domain/salary.js';
 import { matchesLocationFilter } from '../src/domain/usLocations.js';
 
-export { PRESET_BOARDS, SALARY_RANGES, STAGES };
+export { OPT_CPT_LABELS, PRESET_BOARDS, SALARY_RANGES, SPONSORSHIP_LABELS, STAGES };
 
 /** localStorage key that holds the whole document. */
 export const STORAGE_KEY = 'appTracker.data';
@@ -70,17 +78,6 @@ export const TABLE_COLUMNS = Object.freeze([
   Object.freeze({ id: 'stage', label: 'Stage' }),
   Object.freeze({ id: 'responsibilities', label: 'Responsibilities' }),
 ]);
-
-/** Display labels for the OPT/CPT tri-state. */
-export const OPT_CPT_LABELS = Object.freeze({ yes: 'Yes', no: 'No', unknown: 'Unknown' });
-
-/** Display labels for the sponsorship tri-state. */
-export const SPONSORSHIP_LABELS = Object.freeze({
-  confirmed: 'Confirmed',
-  likely: 'Likely',
-  unknown: 'Unknown',
-  unlikely: 'No sponsorship',
-});
 
 const SOURCES = Object.freeze(['manual', 'brave_bookmarks', 'email_alert']);
 
@@ -1227,10 +1224,13 @@ function normalizeSalaryRangeFilter(value) {
  *   isContract?: boolean, contractDuration?: string | number, source?: string,
  *   postedWithin?: string | number, deadline?: string, today?: string,
  *   location?: string, salaryRange?: string, archive?: string,
+ *   columnFilters?: Record<string, { op: string, value?: string | number }>,
  * }} [filters] `today` (`YYYY-MM-DD`) is the day the date filters measure from;
- *   today's local date when it is left out; `archive: 'only'` lists the archive
+ *   today's local date when it is left out; `archive: 'only'` lists the archive;
+ *   `columnFilters` holds one condition per table column, keyed by column id, and
+ *   every condition must hold
  * @returns {Record<string, any>[]}
- * @throws {StoreError} VALIDATION_ERROR for an unknown filter or sort value
+ * @throws {StoreError} VALIDATION_ERROR for an unknown filter, sort value or column condition
  */
 export function listJobs(data, filters = {}) {
   const stage = typeof filters.stage === 'string' ? filters.stage.trim() : '';
@@ -1249,6 +1249,13 @@ export function listJobs(data, filters = {}) {
   const location = typeof filters.location === 'string' ? filters.location.trim() : '';
   const salaryRange = normalizeSalaryRangeFilter(filters.salaryRange);
   const today = isValidDateOnly(filters.today) ? filters.today : todayLocalDate();
+  let columnFilters;
+  try {
+    columnFilters = normalizeColumnFilters(filters.columnFilters);
+  } catch (error) {
+    if (!(error instanceof ColumnFilterError)) throw error;
+    throw validationError(error.message, 'columnFilters');
+  }
 
   const compare = SORT_COMPARATORS[sort];
   if (compare === undefined) {
@@ -1281,6 +1288,7 @@ export function listJobs(data, filters = {}) {
         if (deadline === 'upcoming' && left < 0) return false;
         if (deadline === 'due7' && (left < 0 || left > 7)) return false;
       }
+      if (!matchesColumnFilters(job, columnFilters)) return false;
       if (q === '') return true;
       const haystack = `${job.title}\n${job.company}\n${job.notes}`.toLowerCase();
       return haystack.includes(q);
@@ -1669,19 +1677,13 @@ export function alertImportMessage(run) {
   return `Added ${quoted}${more} from alerts${skippedText}.`;
 }
 
-/** @param {string} stageId @returns {string} the human label, or the id when unknown */
-function stageLabel(stageId) {
-  const stage = STAGES.find((item) => item.id === stageId);
-  return stage === undefined ? stageId : stage.label;
-}
-
 /** Columns of the CSV export, in order: Excel opens a spreadsheet, a script gets data. */
 const CSV_COLUMNS = Object.freeze([
   Object.freeze({ header: 'Id', value: (job) => String(job.id) }),
   Object.freeze({ header: 'Title', value: (job) => job.title }),
   Object.freeze({ header: 'Company', value: (job) => job.company }),
   Object.freeze({ header: 'URL', value: (job) => job.url ?? '' }),
-  Object.freeze({ header: 'Stage', value: (job) => stageLabel(job.stage) }),
+  Object.freeze({ header: 'Stage', value: (job) => STAGE_LABELS[job.stage] ?? job.stage }),
   Object.freeze({ header: 'Applied on', value: (job) => job.appliedOn ?? '' }),
   Object.freeze({ header: 'Next action', value: (job) => job.nextActionOn ?? '' }),
   Object.freeze({ header: 'Posted', value: (job) => job.postedOn ?? '' }),
@@ -1695,13 +1697,7 @@ const CSV_COLUMNS = Object.freeze([
   Object.freeze({ header: 'Created', value: (job) => job.createdAt }),
   Object.freeze({ header: 'Updated', value: (job) => job.updatedAt }),
   Object.freeze({ header: 'Board URL', value: (job) => job.sourceBoardUrl }),
-  Object.freeze({
-    header: 'Contract',
-    value: (job) => {
-      if (job.isContract !== true) return 'No';
-      return job.contractDurationMonths === 12 ? 'Yes (12m)' : 'Yes';
-    },
-  }),
+  Object.freeze({ header: 'Contract', value: (job) => contractText(job) }),
   Object.freeze({
     header: 'Contract months',
     value: (job) => (job.contractDurationMonths === null ? '' : String(job.contractDurationMonths)),
