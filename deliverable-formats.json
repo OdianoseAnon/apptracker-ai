@@ -1,0 +1,25 @@
+{
+  "phase_decision_notes": {
+    "path": "docs/phase3-decisions.md",
+    "gitignored": true,
+    "style": "plain prose",
+    "forbidden": [
+      "dashes",
+      "hyphens",
+      "em dashes",
+      "en dashes",
+      "underscores",
+      "bullet lists",
+      "markdown headings",
+      "overused adjectives"
+    ]
+  },
+  "user_stories": {
+    "storage": "github_issues",
+    "markdown_files_allowed": false,
+    "lifecycle": "label and close actual issues in GitHub"
+  },
+  "cline_prompts": {
+    "format": "scoped markdown code block with explicit verification commands"
+  }
+}
