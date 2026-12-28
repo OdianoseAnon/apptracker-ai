@@ -481,8 +481,8 @@ contrast test: every ink/surface pair in the light theme is at least 4.5:1.
 
 ## API
 
-Five JSON endpoints on the loopback interface. Four are `GET` and read-only; the fifth, `POST
-/api/imports/job-pages`, reads the posting pages the browser hands it and keeps nothing:
+Five JSON endpoints on the loopback interface. Four are `GET` and read-only; the fifth is the one `POST`,
+which reads the posting pages the browser hands it and keeps nothing:
 
 | Endpoint | Answer |
 |---|---|
