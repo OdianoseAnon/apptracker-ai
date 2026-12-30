@@ -22,6 +22,7 @@ const HTML_TYPE = 'text/html; charset=utf-8';
 const JS_TYPE = 'text/javascript; charset=utf-8';
 const CSS_TYPE = 'text/css; charset=utf-8';
 const JSON_TYPE = 'application/json; charset=utf-8';
+const SVG_TYPE = 'image/svg+xml';
 
 /**
  * The complete list of files this server will ever send. A request path is
@@ -29,6 +30,7 @@ const JSON_TYPE = 'application/json; charset=utf-8';
  */
 const STATIC_FILES = new Map([
   ['/', { file: path.join(PUBLIC_DIR, 'index.html'), type: HTML_TYPE }],
+  ['/favicon.svg', { file: path.join(PUBLIC_DIR, 'favicon.svg'), type: SVG_TYPE }],
   ['/app.js', { file: path.join(PUBLIC_DIR, 'app.js'), type: JS_TYPE }],
   ['/storage.js', { file: path.join(PUBLIC_DIR, 'storage.js'), type: JS_TYPE }],
   ['/styles.css', { file: path.join(PUBLIC_DIR, 'styles.css'), type: CSS_TYPE }],
