@@ -15,13 +15,22 @@
  *   answers 501. Both sources are read-only.
  * - POST /api/imports/job-pages  reads the posting pages of the rows the last
  *   alert merge inserted and answers one result per link: the board its host
- *   belongs to, the short salary range with its bounds and the sponsorship
- *   sentence(s). Nothing is stored here - the browser fills in the empty fields
- *   of its own rows, and a page that cannot be read simply contributes nothing.
+ *   belongs to, the short salary range with its bounds, the sponsorship
+ *   sentence(s), the PI-facing academic fields and the parse report (status,
+ *   confidence, text preview). The posting's Markdown is kept in the in-memory
+ *   Markdown cache. Nothing is stored here - the browser fills in the empty
+ *   fields of its own rows, and a page that cannot be read simply contributes
+ *   nothing.
+ * - GET /api/imports/markdown-cache  answers what the Markdown cache holds for
+ *   this server run: one summary per posting with the first part of its text,
+ *   so a blank field can be checked against the text the parser actually saw.
+ *   Nothing secret is in it, nothing is written anywhere, and `?preview=<n>`
+ *   sets how much of each text is shown (200 characters by default).
  *
  * No run history, no database, nothing written anywhere.
  */
 
+import { createRetrievalAdapter } from '../../domain/academicExtract.js';
 import { AppError, ImportError } from '../../domain/errors.js';
 import {
   ALERTS_FEED_FILE_NAME,
@@ -33,6 +42,7 @@ import {
 import { readBraveSnapshot } from '../../import/braveSnapshot.js';
 import { isGmailConfigured, readGmailAlerts } from '../../import/gmailImap.js';
 import { MAX_BATCH_URLS, ingestJobPages } from '../../import/jobPageIngest.js';
+import { markdownCacheSnapshot } from '../../import/markdownCache.js';
 import { sendJson } from '../router.js';
 
 /** The message the browser shows when the optional Gmail reader is not set up. */
@@ -43,6 +53,9 @@ const ALERTS_FILE_NOT_CONFIGURED_MESSAGE = `No alerts feed is configured. Set JO
 
 /** Biggest posting-page request body read; a batch of links is a few kilobytes. */
 const MAX_JOB_PAGE_BODY_BYTES = 16 * 1024;
+
+/** Longest text preview the cache route answers, for one entry. */
+const MAX_PREVIEW_CHARS = 4000;
 
 /**
  * Read a request body into text. A body over `maxBytes`, or one that breaks
@@ -80,11 +93,26 @@ function readRequestBody(req, maxBytes) {
  * @param {{ config: {
  *   bookmarksPath: string | null, folderPath: string,
  *   alertsFeedPath?: string | null, alertsFeedUrl?: string | null, alertsFeedToken?: string | null,
+ *   extract?: { apiUrl: string | null, apiKey: string },
  *   gmail?: { user: string, appPassword: string, query?: string },
  * } }} deps
  * @returns {void}
  */
 export function registerImportRoutes(router, { config }) {
+  // The pass-3 retrieval adapter: TF-IDF over the Markdown by default, the
+  // configured endpoint when JOBTRACKER_EXTRACT_API_URL is set.
+  const adapter = createRetrievalAdapter({
+    apiUrl: config.extract?.apiUrl ?? '',
+    apiKey: config.extract?.apiKey ?? '',
+  });
+
+  router.add('GET', '/api/imports/markdown-cache', (ctx) => {
+    const raw = ctx.url.searchParams.get('preview');
+    const asked = raw === null ? 0 : Number.parseInt(raw, 10);
+    const preview = Number.isInteger(asked) && asked > 0 ? Math.min(asked, MAX_PREVIEW_CHARS) : 0;
+    sendJson(ctx.res, 200, { snapshot: markdownCacheSnapshot({ preview }) });
+  });
+
   router.add('GET', '/api/imports/brave', (ctx) => {
     try {
       const snapshot = readBraveSnapshot({
@@ -175,7 +203,7 @@ export function registerImportRoutes(router, { config }) {
         { status: 400, field: 'urls' },
       );
     }
-    const results = await ingestJobPages(urls);
+    const results = await ingestJobPages(urls, { adapter });
     sendJson(ctx.res, 200, { results });
   });
 }

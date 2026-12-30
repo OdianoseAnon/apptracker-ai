@@ -1,12 +1,12 @@
 /**
- * US places for the Location filter: a small fixed list of "City, ST" pairs
- * plus "Remote", and the matcher that compares a job's free-text location with
- * what the filter holds.
+ * US places for the Location dropdowns: the 50 states plus DC, a short city
+ * list per state, "Remote" and "Unknown", and the matcher that compares a job's
+ * stored location with what the filter holds.
  *
  * Pure - no I/O, no network, no clock - and served to the browser as
- * /src/domain/usLocations.js, so the datalist in the page and the filter in
- * public/storage.js read one dataset. The list is a convenience for the
- * dropdown, not a limit: the filter also accepts any text typed by hand.
+ * /src/domain/usLocations.js, so the state dropdown, the state-filtered city
+ * dropdown, the table cell and the filter in public/storage.js all read one
+ * dataset that needs no external lookup: every option is bundled here.
  */
 
 /** State codes and names, so "Austin, TX" and "Austin, Texas" are one place. */
@@ -82,16 +82,115 @@ const CITIES_BY_STATE = Object.freeze({
 /** The one non-city choice: a job that says it is remote wherever it sits. */
 export const REMOTE_LOCATION = 'Remote';
 
+/** The choice for a job whose location states no place at all. */
+export const UNKNOWN_LOCATION = 'Unknown';
+
 /** Ways an alert says a job is not tied to one office. */
 const REMOTE_WORDS = /\b(?:remote|work from home|wfh|anywhere|telecommut\w*)\b/i;
 
-/** Every choice the Location datalist offers: Remote first, then A-Z. */
+/** Every choice the Location autocomplete list offers: Remote first, then A-Z. */
 export const US_CITY_STATES = Object.freeze([
   REMOTE_LOCATION,
   ...Object.entries(CITIES_BY_STATE)
     .flatMap(([code, cities]) => cities.map((city) => `${city}, ${code}`))
     .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
 ]);
+
+/**
+ * The 50 states plus DC, A to Z by state name: `value` is the two-letter code
+ * the dropdowns send, `label` is the state name they show. This is the bundled
+ * dataset behind the Location dropdowns, so no external lookup is needed.
+ */
+export const US_STATE_OPTIONS = Object.freeze(
+  Object.entries(STATE_NAMES)
+    .map(([code, name]) => Object.freeze({ value: code, label: name }))
+    .sort((a, b) => (a.label < b.label ? -1 : a.label > b.label ? 1 : 0)),
+);
+
+/**
+ * The exact options the Location filter dropdown shows, in order: "Any" (the
+ * empty value, no filtering), "Remote", "Unknown", then the 50 states and DC.
+ * A state choice may be narrowed further by the city dropdown, whose value is a
+ * "City, ST" pair the same filter matches.
+ */
+export const US_LOCATION_FILTER_OPTIONS = Object.freeze([
+  Object.freeze({ value: '', label: 'Any' }),
+  Object.freeze({ value: REMOTE_LOCATION, label: REMOTE_LOCATION }),
+  Object.freeze({ value: UNKNOWN_LOCATION, label: UNKNOWN_LOCATION }),
+  ...US_STATE_OPTIONS,
+]);
+
+/**
+ * The options the Location cell dropdown of the table shows: "Unknown" (the
+ * empty value, a job that states no place), "Remote", then the states.
+ */
+export const US_LOCATION_CELL_OPTIONS = Object.freeze([
+  Object.freeze({ value: '', label: 'Unknown' }),
+  Object.freeze({ value: REMOTE_LOCATION, label: REMOTE_LOCATION }),
+  ...US_STATE_OPTIONS,
+]);
+
+/**
+ * @param {unknown} code a two-letter state code
+ * @returns {string} the state name, or "" when the code is not one of the 50 states or DC
+ */
+export function usStateNameOf(code) {
+  const key = String(code ?? '').trim().toUpperCase();
+  return STATE_NAMES[key] ?? '';
+}
+
+/**
+ * The city choices the city dropdown offers once a state is chosen.
+ * @param {unknown} code a two-letter state code
+ * @returns {{ value: string, label: string }[]} "City, ST" pairs, A to Z, or [] for an unknown code
+ */
+export function usCitiesOf(code) {
+  const key = String(code ?? '').trim().toUpperCase();
+  const cities = CITIES_BY_STATE[key];
+  if (!Array.isArray(cities)) return [];
+  return cities.map((city) => ({ value: `${city}, ${key}`, label: city }));
+}
+
+/**
+ * The Location cell's selected option for a stored location: the state code the
+ * location names, "Remote" for remote wording, or "" when it names no place.
+ * The trailing code is read first, so "Washington, DC" is DC and not the state
+ * of Washington; state names and then bare state codes are tried after it.
+ * @param {unknown} location the job's stored `location` text
+ * @returns {string} a state code, "Remote", or ""
+ */
+export function locationChoiceOf(location) {
+  const text = tidy(location);
+  if (text === '') return '';
+  if (REMOTE_WORDS.test(text)) return REMOTE_LOCATION;
+  const trailing = /(?:^|[,\s])([a-z]{2})$/.exec(text);
+  if (trailing !== null) {
+    const code = trailing[1].toUpperCase();
+    if (STATE_NAMES[code] !== undefined) return code;
+  }
+  const names = Object.entries(STATE_NAMES).sort((a, b) => b[1].length - a[1].length);
+  for (const [code, name] of names) {
+    if (hasWord(text, name.toLowerCase())) return code;
+  }
+  for (const code of Object.keys(STATE_NAMES)) {
+    if (hasWord(text, code.toLowerCase())) return code;
+  }
+  return '';
+}
+
+/**
+ * The value a Location cell stores for a chosen option: the state's name for a
+ * state code ("TX" -> "Texas"), "Remote" for Remote and "" for Unknown. A state
+ * name stores the full word so the CSV, the PDF and the inspector read it.
+ * @param {unknown} choice a value from `US_LOCATION_CELL_OPTIONS`
+ * @returns {string}
+ */
+export function locationValueOf(choice) {
+  const key = String(choice ?? '').trim();
+  if (key === '' || key === UNKNOWN_LOCATION) return '';
+  if (key === REMOTE_LOCATION) return REMOTE_LOCATION;
+  return usStateNameOf(key) || key;
+}
 
 /**
  * Lookup from what the user may type for a state - its two-letter code or its
@@ -133,11 +232,12 @@ function hasWord(haystack, word) {
 
 /**
  * True when a job's stored location satisfies the Location filter. "Remote"
- * matches any wording that says the job is not in an office. A "City, ST" pair
- * matches that city with either the state code or the state name ("Austin,
- * TX", "Austin, Texas", "Austin, TX (Hybrid)"), and a bare state code or name
- * matches any job in that state. Anything else typed by hand is a plain
- * case-insensitive substring match, the way Search works.
+ * matches any wording that says the job is not in an office, "Unknown" matches
+ * exactly the jobs whose location is blank, a "City, ST" pair matches that city
+ * with either the state code or the state name ("Austin, TX", "Austin, Texas",
+ * "Austin, TX (Hybrid)"), and a bare state code or name matches any job in that
+ * state. Anything else is a plain case-insensitive substring match, the way
+ * Search works.
  * @param {unknown} jobLocation the job's `location` text
  * @param {unknown} filter what the Location filter holds
  * @returns {boolean}
@@ -146,6 +246,7 @@ export function matchesLocationFilter(jobLocation, filter) {
   const wanted = tidy(filter);
   if (wanted === '') return true;
   const actual = tidy(jobLocation);
+  if (wanted === tidy(UNKNOWN_LOCATION)) return actual === '';
   if (actual === '') return false;
   if (wanted === tidy(REMOTE_LOCATION)) return REMOTE_WORDS.test(actual);
 

@@ -58,13 +58,30 @@ import {
   contractText,
   normalizeColumnFilters,
 } from './src/domain/columnFilters.js';
-import { US_CITY_STATES } from './src/domain/usLocations.js';
+import { SALARY_FILTER_OPTIONS, salaryBucketOfText } from './src/domain/salary.js';
+import {
+  US_LOCATION_CELL_OPTIONS,
+  US_LOCATION_FILTER_OPTIONS,
+  locationChoiceOf,
+  locationValueOf,
+  usCitiesOf,
+} from './src/domain/usLocations.js';
+import { shortBoardLabel } from './src/domain/boardLabels.js';
+
+/** Wording for the parse status a posting fetch records, for the inspector and tooltips. */
+const PARSE_STATUS_LABELS = Object.freeze({
+  ok: 'Text read',
+  unmatched: 'No field matched',
+  'no-text-pdf': 'PDF has no text',
+  'fetch-failed': 'Fetch failed',
+});
 
 const state = {
   meta: {
     stages: STAGES,
     sorts: SORTS,
     salaryRanges: SALARY_RANGES,
+    salaryOptions: SALARY_FILTER_OPTIONS,
     boardPresets: PRESET_BOARDS.map(({ key, label }) => ({ key, label })),
     tableColumns: TABLE_COLUMNS,
   },
@@ -98,6 +115,10 @@ const state = {
     board: '',
     folder: '',
     location: '',
+    /** The Location filter's state choice ("", "Remote", "Unknown" or a state code). */
+    locationState: '',
+    /** The city chosen under that state ("City, ST"), or "" for the whole state. */
+    locationCity: '',
     salaryRange: '',
     sponsorship: '',
     optCpt: '',
@@ -268,7 +289,7 @@ function cacheDom() {
   dom.columnsMenu = document.getElementById('columns-menu');
   dom.columnsToggle = document.getElementById('columns-toggle');
   dom.locationFilter = document.getElementById('location-filter');
-  dom.locationList = document.getElementById('us-locations');
+  dom.cityFilter = document.getElementById('city-filter');
   dom.salaryRange = document.getElementById('salary-range');
   dom.moreFiltersButton = document.getElementById('more-filters');
   dom.moreFiltersPanel = document.getElementById('more-filters-panel');
@@ -578,6 +599,39 @@ function stageFilterOptions() {
     : state.meta.stages.filter((stage) => stage.id !== 'rejected');
 }
 
+/**
+ * The boards the Board dropdown and the Boards panel show, one entry per clean
+ * source name: raw bookmark titles that shorten to the same name ("Search Jobs |
+ * U-M Careers" and "U-M Careers") are one entry with their counts added up.
+ * @returns {{ label: string, board: string, count: number }[]} A to Z by label
+ */
+function boardGroups() {
+  /** @type {Map<string, { label: string, board: string, count: number }>} */
+  const groups = new Map();
+  for (const item of state.boards) {
+    const label = shortBoardLabel(item.board);
+    if (label === '') continue;
+    const key = label.toLowerCase();
+    const entry = groups.get(key);
+    if (entry === undefined) groups.set(key, { label, board: item.board, count: item.count });
+    else entry.count += item.count;
+  }
+  return [...groups.values()].sort((a, b) => (a.label.toLowerCase() < b.label.toLowerCase()
+    ? -1
+    : (a.label.toLowerCase() > b.label.toLowerCase() ? 1 : 0)));
+}
+
+/**
+ * The value the Location filter hands `listJobs`: the chosen city ("City, ST")
+ * when the city dropdown narrowed a state, else the state / Remote / Unknown
+ * choice itself.
+ * @returns {string}
+ */
+function locationFilterValue() {
+  if (state.filters.locationCity !== '') return state.filters.locationCity;
+  return state.filters.locationState;
+}
+
 function renderFilters() {
   dom.stageFilter.textContent = '';
   dom.stageFilter.appendChild(el('option', { text: 'All', attrs: { value: '' } }));
@@ -588,10 +642,10 @@ function renderFilters() {
 
   dom.boardFilter.textContent = '';
   dom.boardFilter.appendChild(el('option', { text: 'All', attrs: { value: '' } }));
-  for (const item of state.boards) {
-    dom.boardFilter.appendChild(el('option', { text: item.board, attrs: { value: item.board } }));
+  for (const item of boardGroups()) {
+    dom.boardFilter.appendChild(el('option', { text: item.label, attrs: { value: item.label } }));
   }
-  dom.boardFilter.value = state.filters.board;
+  dom.boardFilter.value = shortBoardLabel(state.filters.board);
 
   dom.folderFilter.textContent = '';
   dom.folderFilter.appendChild(el('option', { text: 'All', attrs: { value: '' } }));
@@ -606,16 +660,25 @@ function renderFilters() {
   }
   dom.sortSelect.value = state.filters.sort;
 
-  dom.locationList.textContent = '';
-  for (const place of US_CITY_STATES) {
-    dom.locationList.appendChild(el('option', { attrs: { value: place } }));
+  dom.locationFilter.textContent = '';
+  for (const option of US_LOCATION_FILTER_OPTIONS) {
+    dom.locationFilter.appendChild(el('option', { text: option.label, attrs: { value: option.value } }));
   }
-  dom.locationFilter.value = state.filters.location;
+  dom.locationFilter.value = state.filters.locationState;
+
+  dom.cityFilter.textContent = '';
+  const cities = usCitiesOf(state.filters.locationState);
+  const cityEnabled = cities.length > 0;
+  dom.cityFilter.appendChild(el('option', { text: cityEnabled ? 'All cities' : '—', attrs: { value: '' } }));
+  for (const city of cities) {
+    dom.cityFilter.appendChild(el('option', { text: city.label, attrs: { value: city.value } }));
+  }
+  dom.cityFilter.disabled = !cityEnabled;
+  dom.cityFilter.value = cityEnabled ? state.filters.locationCity : '';
 
   dom.salaryRange.textContent = '';
-  dom.salaryRange.appendChild(el('option', { text: 'Any', attrs: { value: '' } }));
-  for (const range of state.meta.salaryRanges) {
-    dom.salaryRange.appendChild(el('option', { text: range.label, attrs: { value: range.id } }));
+  for (const option of state.meta.salaryOptions) {
+    dom.salaryRange.appendChild(el('option', { text: option.label, attrs: { value: option.id } }));
   }
   dom.salaryRange.value = state.filters.salaryRange;
 
@@ -750,15 +813,17 @@ function renderBoards() {
     return;
   }
   dom.boardsPanel.hidden = false;
-  for (const item of state.boards) {
+  const current = shortBoardLabel(state.filters.board);
+  for (const item of boardGroups()) {
     const row = el('li', { className: 'board-row' });
     const button = el('button', { className: 'board-item', attrs: { type: 'button' } });
-    if (item.board === state.filters.board) button.setAttribute('aria-current', 'true');
-    button.appendChild(el('span', { className: 'board-name', text: item.board }));
+    if (item.label === current) button.setAttribute('aria-current', 'true');
+    if (item.board !== item.label) button.title = item.board;
+    button.appendChild(el('span', { className: 'board-name', text: item.label }));
     button.appendChild(el('span', { className: 'board-count', text: String(item.count) }));
     button.addEventListener('click', () => {
       clearErrorBanner();
-      state.filters.board = state.filters.board === item.board ? '' : item.board;
+      state.filters.board = current === item.label ? '' : item.label;
       renderFilters();
       renderAll();
       loadJobs();
@@ -954,22 +1019,18 @@ function wireEvents() {
     state.filters.deadline = dom.deadlineFilter.value;
     loadJobs();
   });
-  dom.locationFilter.addEventListener('input', () => {
-    clearErrorBanner();
-    state.filters.location = dom.locationFilter.value;
-    if (searchTimer !== null) clearTimeout(searchTimer);
-    searchTimer = setTimeout(() => {
-      searchTimer = null;
-      loadJobs();
-    }, 250);
-  });
   dom.locationFilter.addEventListener('change', () => {
     clearErrorBanner();
-    state.filters.location = dom.locationFilter.value;
-    if (searchTimer !== null) {
-      clearTimeout(searchTimer);
-      searchTimer = null;
-    }
+    state.filters.locationState = dom.locationFilter.value;
+    state.filters.locationCity = '';
+    state.filters.location = locationFilterValue();
+    renderFilters();
+    loadJobs();
+  });
+  dom.cityFilter.addEventListener('change', () => {
+    clearErrorBanner();
+    state.filters.locationCity = dom.cityFilter.value;
+    state.filters.location = locationFilterValue();
     loadJobs();
   });
   dom.salaryRange.addEventListener('change', () => {
@@ -1512,19 +1573,36 @@ function jobLinkCell(job) {
   });
 }
 
+/**
+ * The wording of a row's parse report for the inspector and the tooltips: the
+ * status in words and the confidence in percent, or "" when the row was never
+ * parsed.
+ * @param {any} job
+ * @returns {string}
+ */
+function parseReportText(job) {
+  const status = typeof job.parseStatus === 'string' ? job.parseStatus : '';
+  if (status === '') return '';
+  const label = PARSE_STATUS_LABELS[status] ?? status;
+  const confidence = typeof job.parseConfidence === 'number' && Number.isFinite(job.parseConfidence)
+    ? ` · ${Math.round(job.parseConfidence * 100)}%`
+    : '';
+  return `${label}${confidence}`;
+}
+
 /** @param {any} job @returns {HTMLElement} */
 function boardCell(job) {
   const presets = boardPresetsOf(state.meta).filter((preset) => preset.key !== 'other');
   const current = boardOf(job);
   const manualKey = boardChoiceFromJob(job, boardPresetsOf(state.meta));
   const options = [{ value: '', label: '—' }];
-  for (const preset of presets) options.push({ value: preset.key, label: preset.label });
+  for (const preset of presets) options.push({ value: preset.key, label: shortBoardLabel(preset.label) });
   let selected = '';
   if (current !== '') {
     if (job.sourceBoardManual === true && manualKey !== '' && manualKey !== 'other') {
       selected = manualKey;
     } else {
-      options.push({ value: 'current', label: current });
+      options.push({ value: 'current', label: shortBoardLabel(current) });
       selected = 'current';
     }
   }
@@ -1533,6 +1611,7 @@ function boardCell(job) {
     if (value === '' || value === 'current') applyCellPatch(job.id, { sourceBoard: '' });
     else applyCellPatch(job.id, { sourceBoard: value });
   });
+  if (current !== '' && shortBoardLabel(current) !== current) select.title = current;
   const wrapper = el('div', { className: 'cell-board' });
   wrapper.appendChild(select);
   const url = boardUrlOf(job);
@@ -1547,23 +1626,43 @@ function boardCell(job) {
 }
 
 /**
+ * The Salary cell: a dropdown of the $10,000 buckets from "$10k–$20k" up to
+ * "$190k–$200k" plus "Unknown". A stored salary text maps into the bucket its
+ * parsed amount falls in, and picking a bucket stores that bucket's label, so
+ * the cell, the filter and the sorts all read the same text. No typing.
  * @param {any} job
- * @param {'salary' | 'location'} field
- * @param {string} [listId] id of a `<datalist>` whose suggestions this input offers
  * @returns {HTMLElement}
  */
-function textCellInput(job, field, listId = '') {
-  const input = el('input', { className: 'cell-input', attrs: { type: 'text', 'aria-label': field } });
-  if (listId !== '') {
-    input.setAttribute('list', listId);
-    input.setAttribute('autocomplete', 'off');
-  }
-  input.value = job[field];
-  input.addEventListener('change', () => {
-    if (input.value === job[field]) return;
-    applyCellPatch(job.id, { [field]: input.value });
+function salaryCell(job) {
+  const bucket = salaryBucketOfText(job.salary);
+  const selected = bucket === null ? '' : bucket.label;
+  const options = [{ value: '', label: 'Unknown' }];
+  for (const range of state.meta.salaryRanges) options.push({ value: range.label, label: range.label });
+  const select = cellSelect(options, selected, (value) => {
+    if (value === selected) return;
+    applyCellPatch(job.id, { salary: value });
   });
-  return input;
+  if (typeof job.salary === 'string' && job.salary !== '' && job.salary !== selected) select.title = job.salary;
+  return select;
+}
+
+/**
+ * The Location cell: a dropdown of "Unknown", "Remote" and the 50 states with
+ * DC. A stored location picks the state it names ("Austin, TX" -> Texas), and
+ * picking a state stores its name. No typing.
+ * @param {any} job
+ * @returns {HTMLElement}
+ */
+function locationCell(job) {
+  const selected = locationChoiceOf(job.location);
+  const select = cellSelect(US_LOCATION_CELL_OPTIONS, selected, (value) => {
+    if (value === selected) return;
+    applyCellPatch(job.id, { location: locationValueOf(value) });
+  });
+  if (typeof job.location === 'string' && job.location !== '' && locationValueOf(selected) !== job.location) {
+    select.title = job.location;
+  }
+  return select;
 }
 
 /** @param {any} job @returns {HTMLElement} */
@@ -1626,7 +1725,13 @@ function academicCell(job, field) {
   const value = academicValuesOf(job)[field];
   const text = value === '' ? '—' : value;
   const span = el('span', { className: 'cell-clip', text });
-  span.title = text;
+  if (value === '') {
+    const report = parseReportText(job);
+    const snippet = typeof job.parseSnippet === 'string' ? job.parseSnippet : '';
+    span.title = report === '' ? text : `${report}${snippet === '' ? '' : ` — ${snippet}`}`;
+  } else {
+    span.title = text;
+  }
   return span;
 }
 
@@ -1737,8 +1842,8 @@ function cellFor(columnId, job) {
   if (columnId === 'jobUrl') return jobLinkCell(job);
   if (columnId === 'posted') return postedCell(job);
   if (columnId === 'deadline') return deadlineCell(job);
-  if (columnId === 'salary') return textCellInput(job, 'salary');
-  if (columnId === 'location') return textCellInput(job, 'location', 'us-locations');
+  if (columnId === 'salary') return salaryCell(job);
+  if (columnId === 'location') return locationCell(job);
   if (columnId === 'isContract') return contractCell(job);
   if (columnId === 'optCpt') return optCptCell(job);
   if (columnId === 'sponsors') return sponsorsCell(job);
@@ -2196,7 +2301,10 @@ function stageBadge(stageId) {
 
 /** @param {string} board @returns {HTMLElement} */
 function boardBadge(board) {
-  return el('span', { className: 'badge badge-board', text: board });
+  const label = shortBoardLabel(board);
+  const badge = el('span', { className: 'badge badge-board', text: label === '' ? board : label });
+  if (label !== board) badge.title = board;
+  return badge;
 }
 
 /**
@@ -2443,6 +2551,14 @@ function academicBlock(job) {
   }
   const folder = typeof job.sourceFolder === 'string' && job.sourceFolder !== '' ? job.sourceFolder : '—';
   addTextRow(dl, 'Folder', folder);
+  const report = parseReportText(job);
+  if (report !== '') {
+    const value = el('div');
+    value.appendChild(el('span', { text: report }));
+    const snippet = typeof job.parseSnippet === 'string' ? job.parseSnippet : '';
+    if (snippet !== '') value.appendChild(el('p', { className: 'field-hint', text: snippet }));
+    addRow(dl, 'Parsed', value);
+  }
   return dl;
 }
 
@@ -2498,7 +2614,7 @@ function renderView(pane) {
   const meta = el('dl', { className: 'detail-fields' });
   addTextRow(meta, 'Source', SOURCE_LABELS[job.source] ?? job.source);
   const board = boardOf(job);
-  if (board !== '') addRow(meta, 'Board', boardValue(job, board));
+  if (board !== '') addRow(meta, 'Board', boardValue(job, shortBoardLabel(board) || board));
   if (isArchived(job)) addTextRow(meta, 'Archive', 'Archived - kept, but out of the active list until it is restored');
   if (job.bookmarkedAt !== null) addTextRow(meta, 'Bookmarked', localDateOf(job.bookmarkedAt));
   addTextRow(meta, 'History', historyLine(state.detail.events));
@@ -2675,20 +2791,56 @@ function titleField() {
 }
 
 /**
- * The Location input of the add/edit form: a plain text box that offers the same
- * "City, ST" / "Remote" dropdown the Location filter uses, so a job is typed the
- * way the filter looks for it. Free text is still allowed - a job may sit
- * anywhere the list does not name.
+ * The Location dropdown of the add/edit form: "Unknown", "Remote" and the 50
+ * states with DC, the same list the Location cell of the table shows. A saved
+ * location that names a state ("Austin, TX") preselects that state; picking
+ * another one stores its name. No typing.
  * @returns {HTMLElement}
  */
 function locationField() {
-  const wrapper = inputField('location', 'Location', 'text', 200, false);
-  const input = wrapper.querySelector('input');
-  if (input !== null) {
-    input.setAttribute('list', 'us-locations');
-    input.setAttribute('autocomplete', 'off');
-    input.setAttribute('placeholder', 'City, ST or Remote');
+  const wrapper = el('div', { className: 'field' });
+  wrapper.appendChild(el('label', { text: 'Location', attrs: { for: 'f-location' } }));
+  const selected = locationChoiceOf(state.draft.location);
+  const select = el('select', { attrs: { id: 'f-location' } });
+  for (const option of US_LOCATION_CELL_OPTIONS) {
+    const node = el('option', { text: option.label, attrs: { value: option.value } });
+    if (option.value === selected) node.selected = true;
+    select.appendChild(node);
   }
+  select.value = selected;
+  select.addEventListener('change', () => {
+    state.draft.location = locationValueOf(select.value);
+    updateSaveButton();
+  });
+  wrapper.appendChild(select);
+  return wrapper;
+}
+
+/**
+ * The Salary dropdown of the add/edit form: "Unknown" plus the $10,000 buckets
+ * from "$10k–$20k" up to "$190k–$200k", the same list the Salary cell shows.
+ * A saved salary text preselects the bucket its parsed amount falls in; picking
+ * another bucket stores that bucket's label. No typing.
+ * @returns {HTMLElement}
+ */
+function salaryField() {
+  const wrapper = el('div', { className: 'field' });
+  wrapper.appendChild(el('label', { text: 'Salary', attrs: { for: 'f-salary' } }));
+  const bucket = salaryBucketOfText(state.draft.salary);
+  const selected = bucket === null ? '' : bucket.label;
+  const select = el('select', { attrs: { id: 'f-salary' } });
+  select.appendChild(el('option', { text: 'Unknown', attrs: { value: '' } }));
+  for (const range of state.meta.salaryRanges) {
+    const node = el('option', { text: range.label, attrs: { value: range.label } });
+    if (range.label === selected) node.selected = true;
+    select.appendChild(node);
+  }
+  select.value = selected;
+  select.addEventListener('change', () => {
+    state.draft.salary = select.value;
+    updateSaveButton();
+  });
+  wrapper.appendChild(select);
   return wrapper;
 }
 
@@ -2885,7 +3037,7 @@ function renderForm(pane) {
   grid.appendChild(inputField('postedOn', 'Posted on', 'date', 0, false));
   grid.appendChild(inputField('applicationDeadline', 'Application deadline', 'date', 0, false));
   grid.appendChild(locationField());
-  grid.appendChild(inputField('salary', 'Salary', 'text', 100, false));
+  grid.appendChild(salaryField());
   grid.appendChild(minYearsField());
   grid.appendChild(contractField());
   grid.appendChild(selectField('optCpt', 'OPT/CPT', OPT_CPT_OPTIONS));

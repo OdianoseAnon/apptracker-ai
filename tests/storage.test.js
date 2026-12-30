@@ -165,6 +165,9 @@ test('createJob fills the defaults a manual job needs', () => {
     expectedStartDate: '',
     duration: '',
     extensionRange: '',
+    parseStatus: '',
+    parseConfidence: null,
+    parseSnippet: '',
   });
   assert.equal(data.nextJobId, 2);
   assert.deepEqual(data.events, [{ id: 1, jobId: 1, fromStage: null, toStage: 'saved', changedAt: T1 }]);
@@ -729,14 +732,19 @@ test('listJobs filters by location and salary range, and rejects an unknown brac
   assert.deepEqual(titles({ location: 'Austin, MN' }), [], 'another state of the same city name is another place');
   assert.deepEqual(titles({ location: 'Remote' }), ['Austin remote'], 'Remote matches the wording that says so');
   assert.deepEqual(titles({ location: 'hybrid' }), ['New York hybrid'], 'free text stays a plain substring match');
+  assert.deepEqual(titles({ location: 'Unknown' }), ['No location'], 'Unknown matches the blank locations');
+  assert.deepEqual(titles({ location: 'TX' }), ['Austin onsite', 'Austin remote'], 'a state code filters the whole state');
+  assert.deepEqual(titles({ location: 'Texas' }), ['Austin onsite', 'Austin remote']);
+  assert.deepEqual(titles({ location: 'Austin, TX' }), ['Austin onsite', 'Austin remote'], 'a city narrows the state');
 
-  assert.deepEqual(titles({ salaryRange: '100_125' }), ['Austin onsite']);
-  assert.deepEqual(titles({ salaryRange: '80_100' }), ['Austin remote'], '$45/hr is $93.6K a year');
-  assert.deepEqual(titles({ salaryRange: '150_200' }), ['New York hybrid', 'Top of the scale'],
-    'the top bracket is where $150K and up land, so no posting is left without one');
-  assert.deepEqual(titles({ salaryRange: '100_125', hasSalary: true }), ['Austin onsite'],
-    'a job with no amount (DOE) is in no bracket');
-  assert.deepEqual(titles({ location: 'Austin, TX', salaryRange: '80_100' }), ['Austin remote'], 'the two filters combine');
+  assert.deepEqual(titles({ salaryRange: '120_130' }), ['Austin onsite'], '$120,000 starts the $120k-$130k bucket');
+  assert.deepEqual(titles({ salaryRange: '90_100' }), ['Austin remote'], '$45/hr is $93.6K a year');
+  assert.deepEqual(titles({ salaryRange: '150_160' }), ['New York hybrid']);
+  assert.deepEqual(titles({ salaryRange: '190_200' }), ['Top of the scale'], 'a $250K posting lands in the top bucket');
+  assert.deepEqual(titles({ salaryRange: 'unknown' }), ['No location'], 'Unknown finds the DOE row no bucket can reach');
+  assert.deepEqual(titles({ salaryRange: '120_130', hasSalary: true }), ['Austin onsite'],
+    'a job with no amount (DOE) is in no bucket');
+  assert.deepEqual(titles({ location: 'Austin, TX', salaryRange: '90_100' }), ['Austin remote'], 'the two filters combine');
 
   assert.equal(thrownBy(() => listJobs(data, { salaryRange: 'lots' })).field, 'salaryRange');
   assert.equal(thrownBy(() => listJobs(data, { salaryRange: 'over_200' })).field, 'salaryRange',

@@ -36,6 +36,7 @@ const STATIC_FILES = new Map([
   ['/styles.css', { file: path.join(PUBLIC_DIR, 'styles.css'), type: CSS_TYPE }],
   ['/seed.json', { file: path.join(PUBLIC_DIR, 'seed.json'), type: JSON_TYPE }],
   ['/src/domain/boards.js', { file: path.join(DOMAIN_DIR, 'boards.js'), type: JS_TYPE }],
+  ['/src/domain/boardLabels.js', { file: path.join(DOMAIN_DIR, 'boardLabels.js'), type: JS_TYPE }],
   ['/src/domain/url.js', { file: path.join(DOMAIN_DIR, 'url.js'), type: JS_TYPE }],
   ['/src/domain/dates.js', { file: path.join(DOMAIN_DIR, 'dates.js'), type: JS_TYPE }],
   ['/src/domain/stages.js', { file: path.join(DOMAIN_DIR, 'stages.js'), type: JS_TYPE }],

@@ -103,6 +103,7 @@ test('the page, its modules and the shared rule modules are served with the righ
       '/app.js',
       '/storage.js',
       '/src/domain/boards.js',
+      '/src/domain/boardLabels.js',
       '/src/domain/url.js',
       '/src/domain/dates.js',
       '/src/domain/stages.js',
@@ -286,6 +287,23 @@ test('POST /api/imports/job-pages checks the batch before it reads a single page
 
     const wrongMethod = await fetch(`${base}/api/imports/job-pages`);
     assert.equal(wrongMethod.status, 404, 'the route reads pages on POST only');
+  });
+});
+
+test('GET /api/imports/markdown-cache reports what this server run has normalised', async () => {
+  await withAlertsServer({}, async (base) => {
+    const response = await fetch(`${base}/api/imports/markdown-cache?preview=40`);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('content-type'), 'application/json; charset=utf-8');
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    const body = await response.json();
+    assert.equal(Array.isArray(body.snapshot.entries), true);
+    assert.equal(typeof body.snapshot.size, 'number');
+    for (const entry of body.snapshot.entries) {
+      assert.equal(entry.preview.length <= 40, true, 'the preview respects the requested length');
+      assert.equal('markdown' in entry, false, 'the whole text is never handed out');
+    }
+    assert.equal(JSON.stringify(body).includes('<'), false, 'the answer carries no markup');
   });
 });
 

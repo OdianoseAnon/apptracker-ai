@@ -503,20 +503,33 @@ is kept in `localStorage` under `appTracker.view`.
   `Deadline` (`Upcoming only`, `Due in ≤7d`, `Has deadline`), `Sponsors` (`Confirmed / likely`, `Unknown`,
   `Unlikely`), `Has salary` and the `1-Yr Contract` toggle (contract roles whose length is 12 months), and
   shows a dot while one of them is narrowing the list.
-- **Location** is a searchable dropdown — an input wired to a `<datalist>` of `City, ST` pairs plus
-  `Remote`, from `src/domain/usLocations.js` (the same file the filter uses). The same dropdown is offered by
-  the Location cell in the table and by the Location input of the add/edit form, so a job is typed the way
-  the filter looks for it. A pair matches that city with either the state code or the state name
-  (`Austin, TX` also finds `Austin, Texas`), `Remote` matches `Remote` / `Work from home` wording, a bare
-  state code or name matches the whole state, and anything else typed is the same case-insensitive substring
-  match as search. A job with no location matches no place.
-- **Salary** is a bracket select capped at **$200K**: `Any`, `Under $60K`, `$60K–$80K`, `$80K–$100K`,
-  `$100K–$125K`, `$125K–$150K`, `$150K–$200K`. The list comes from `SALARY_RANGES` in
-  `src/domain/salary.js` and is read with the same `annualSalaryOf` parser as the Salary sorts, so it filters
-  strictly against the parsed annual amount. The brackets are half-open — `min` included, `max` excluded — so
-  no job lands in two of them, a job whose salary text names no amount (`DOE`, blank) is in none, and the
-  top bracket has no upper bound, so a `$250K` posting still shows under `$150K–$200K` instead of falling
-  into a dead zone. There is no `$200K+` choice any more; `listJobs` refuses one.
+- **Location** is dropdown-only: the **Location** select offers `Any`, `Remote`, `Unknown` and the 50 states
+  plus DC from `src/domain/usLocations.js`, and the **City** select beside it lists the major cities of the
+  chosen state (a `City, ST` pair) and stays disabled until a state is picked. Nothing is typed. A state
+  choice matches every job in that state by its code or its name (`Austin, TX` and `Austin, Texas` are one
+  place), a city narrows the state to that city, `Remote` matches `Remote` / `Work from home` wording,
+  `Unknown` matches exactly the jobs whose location is blank, and a job with no location matches no place.
+  The same dataset is bundled: no lookup is made anywhere, so it works offline with no external API. The
+  Location cell of the table and the Location field of the add/edit form are the same state dropdown
+  (`locationChoiceOf` reads a stored location back into its state, `locationValueOf` stores the state's
+  name), so a job is set the way the filter looks for it.
+- **Salary** is a bucket select in **$10,000** steps: the filter offers `Any`, `Unknown`, then
+  `$10k–$20k`, `$20k–$30k` … `$190k–$200k` (19 buckets, `SALARY_RANGES` and `SALARY_FILTER_OPTIONS` in
+  `src/domain/salary.js`); the Salary cell of the table and the Salary field of the add/edit form offer the
+  same buckets plus `Unknown`. A bucket is half-open — `min` included, `max` excluded — and
+  `salaryBucketOf` maps a parsed amount into exactly one of them, clamping a rate below $10k into the first
+  bucket and an amount from $190k up into the last, so a `$250K` posting is still reachable under
+  `$190k–$200k`. `Unknown` matches exactly the jobs whose salary text names no amount (`DOE`, blank), which
+  no bucket can reach. Picking a bucket in a cell stores that bucket's label, which parses back into the
+  same bucket, so existing records with a range such as `$120K–$150K` keep working and show the bucket their
+  amount falls in ($120k–$130k). There is no `$200K+` choice; `listJobs` refuses one.
+- **Board labels** are short, single-concept names: the chip, the Board filter and the Boards panel read
+  `shortBoardLabel` (`src/domain/boardLabels.js`), so a raw bookmark title such as
+  `Research Assistant Positions – not at the NBER | NBER` shows as `NBER`, `Search Jobs | U-M Careers` as
+  `U-M Careers` and `jobright.ai` as `Jobright`. The raw `sourceBoard` a record stores is never rewritten
+  (search, the CSV and the JSON backup still see the bookmark's own title), and the Board filter compares the
+  short forms of both sides, so the clean name finds every job of that board; two raw labels that shorten to
+  one name share a single dropdown entry with their counts added up.
 - **Sorts**: `Updated`, `Newest`, `Next action`, `Title`, `Board (A–Z)`, `Salary (High–Low)`,
   `Salary (Low–High)`, `F-1 Sponsorship`, `F-1 Sponsorship (Least first)`, `Newest posted`, `Soonest
   deadline`. Blank, `DOE` and unparseable salaries sort last in both directions; the salary parser reads
@@ -527,7 +540,9 @@ is kept in `localStorage` under `appTracker.view`.
   `minYearsExp`, `isContract`, `contractDurationMonths`, `optCptStatus` (`yes` / `no` / `unknown`),
   `sponsorshipStatus` (`confirmed` / `likely` / `unknown` / `unlikely`), `sponsorEvidence`,
   `responsibilities`, the academic fields `pis` (a list of names), `department`, `university`,
-  `expectedStartDate`, `duration` and `extensionRange`, and `sourceFolder` / `sourceTag` — all validated in
+  `expectedStartDate`, `duration` and `extensionRange`, the parse report `parseStatus` (`''`, `ok`,
+  `unmatched`, `no-text-pdf` or `fetch-failed`), `parseConfidence` (0..1 or `null`) and `parseSnippet` (the
+  first 240 characters of the text that was read), and `sourceFolder` / `sourceTag` — all validated in
   `storage.js`, and the academic fields plus the folder are also filled in from an import or a posting page
   where they are still empty. `daysSince` and `daysUntil` (in `src/domain/dates.js`) are the shared day
   counters behind the badges, filters and sorts.
@@ -549,8 +564,8 @@ use `--hairline` while a control keeps its `--border` keyline, and on the night 
 
 ## API
 
-Five JSON endpoints on the loopback interface. Four are `GET` and read-only; the fifth is the one `POST`,
-which reads the posting pages the browser hands it and keeps nothing:
+Six JSON endpoints on the loopback interface. Five are `GET` and read-only; the sixth is the one `POST`,
+which reads the postings the browser hands it and keeps nothing but their Markdown in memory:
 
 | Endpoint | Answer |
 |---|---|
@@ -558,10 +573,11 @@ which reads the posting pages the browser hands it and keeps nothing:
 | `/api/imports/brave` | `{ "snapshot": { items: [...], boards: [...] } }`, or `422` with the error envelope when the bookmarks file or folder is unusable; an item from the `NBER` folder also carries `sourceFolder`, `sourceTag` and whatever academic facts its title states |
 | `/api/imports/gmail` | `{ "snapshot": { "source": "gmail", "messages": [...], "items": [...] } }` (the same item shape the alert parser produces), `501 GMAIL_NOT_CONFIGURED` while `GMAIL_USER` / `GMAIL_APP_PASSWORD` are unset, `422 GMAIL_AUTH_FAILED` (with `authRequired: true`) when Google rejects the login, or `422 IMPORT_FAILED` when the search or the connection fails |
 | `/api/imports/alerts-file` | `{ "snapshot": { "source": "alerts_url", "urlHost", "exportedAt", "messageCount", "sizeBytes", "feed" } }` when the Apps Script web app URL is configured (or `"source": "alerts_file"` with `"fileName"` for a local copy; `feed` is the raw `apptracker-alerts.json` text the browser parses), `501 ALERTS_FILE_NOT_CONFIGURED` while neither `JOBTRACKER_ALERTS_URL` nor `JOBTRACKER_ALERTS_FILE` is set, or `422 IMPORT_FAILED` when the feed is missing, unreachable, too large, not JSON or has no `messages` list |
-| `/api/imports/job-pages` (`POST`) | takes `{ "urls": ["https://example.com/job/1"] }`, at most `MAX_BATCH_URLS` (12) links, and answers `{ "results": [{ "url", "ok", "reason", "board", "salaryRange", "salaryMin", "salaryMax", "authorization", "academic" }] }`, one entry per link in the order it was sent (`academic` holds only the PI-facing facts the page states, and `{}` when it states none); `400 VALIDATION_ERROR` (with `field: "urls"`) for a malformed body or a longer list. A page that answered 403, timed out or was not HTML comes back with `ok: false` and its reason, never as a failed request |
+| `/api/imports/job-pages` (`POST`) | takes `{ "urls": ["https://example.com/job/1"] }`, at most `MAX_BATCH_URLS` (12) links, and answers `{ "results": [{ "url", "ok", "reason", "board", "salaryRange", "salaryMin", "salaryMax", "authorization", "academic", "parseStatus", "parseConfidence", "snippet", "source", "markdownChars" }] }`, one entry per link in the order it was sent (`academic` holds only the PI-facing facts the posting states, and `{}` when it states none; `source` is `html` or `pdf`, `parseStatus` is `ok`, `unmatched`, `no-text-pdf` or `fetch-failed`); `400 VALIDATION_ERROR` (with `field: "urls"`) for a malformed body or a longer list. A page that answered 403, timed out or was neither HTML nor a PDF comes back with `ok: false` and its reason, never as a failed request |
+| `/api/imports/markdown-cache` | `{ "snapshot": { "size", "entries": [{ "url", "source", "chars", "fetchedAt", "parseStatus", "preview" }] } }` for the Markdown this server run has normalised, one summary per posting with the first 200 characters of its text (`?preview=<n>` up to 4000); the whole text is never handed out, so a blank field can be checked against what the parser saw |
 
-Everything else is static: `/`, `/app.js`, `/storage.js`, `/styles.css`, `/favicon.svg`, `/seed.json`, and the eleven rule
-modules `/src/domain/{boards,url,dates,stages,salary,usLocations,alertParser,emailMessage,columnFilters,academicFields,pdfReport}.js`
+Everything else is static: `/`, `/app.js`, `/storage.js`, `/styles.css`, `/favicon.svg`, `/seed.json`, and the twelve rule
+modules `/src/domain/{boards,boardLabels,url,dates,stages,salary,usLocations,alertParser,emailMessage,columnFilters,academicFields,pdfReport}.js`
 that the browser imports and the Node tests import from `src/domain/` directly. Any other path, and any other
 `POST`, `PATCH` or `DELETE`, is a `404`. The tab icon is that one SVG and nothing else: the page's
 `<link rel="icon" type="image/svg+xml" href="/favicon.svg">` is what stops the browser asking for a
@@ -574,9 +590,9 @@ There is no `/api/jobs`: the page reads and writes its own storage.
 src/main.js            entry point: config, listen, shutdown (no database, no state on disk)
 src/server.js          createServer({ config }) + the fixed list of files it will serve
 src/config.js          environment variables plus the optional, read-only .env file
-src/http/              router, error envelope, /api/health and the four /api/imports/* routes
-src/domain/            stages, errors, URL, date, salary, US locations, boards, column conditions, alert parser, .eml reader, academic fields and the PDF table builder (shared with the browser)
-src/import/            the read-only bookmarks reader, the read-only Gmail IMAP reader, the read-only alerts-feed reader and the read-only posting-page reader
+src/http/              router, error envelope, /api/health and the five /api/imports/* routes
+src/domain/            stages, errors, URL, date, salary, US locations, boards, board labels, column conditions, alert parser, .eml reader, academic fields, the three-pass academic extractor and the PDF table builder (shared with the browser)
+src/import/            the read-only bookmarks reader, the read-only Gmail IMAP reader, the read-only alerts-feed reader, the posting reader, the HTML-to-Markdown reader, the PDF text reader and the in-memory Markdown cache
 public/index.html      the page, its inline theme script, the header with the ☰ Menu drawer and the manual alert dialog
 public/app.js          the UI: rendering, events, imports (Brave, alerts, Gmail, alerts feed), export (JSON, CSV, PDF), wipe
 public/storage.js      the data layer: the document in localStorage, validation, filters, alert merge, bookmark merge, seen ledger, CSV
@@ -584,7 +600,7 @@ public/styles.css      both themes, the board tints, no framework, no build
 public/favicon.svg     the tab icon: the light theme accent tile with a white table, plain SVG, no script
 public/seed.json       the one-time import payload from the old database - delete when done
 .env.example           the optional configuration keys, with comments (copy to .env, which is git-ignored)
-tests/                 twenty-three node:test files and the synthetic bookmarks fixtures
+tests/                 twenty-eight node:test files and the synthetic bookmarks and posting fixtures
 docs/apps-script/      Code.gs, the optional Google Apps Script bridge that writes apptracker-alerts.json to Drive and serves it as a JSON web app
 docs/                  the v1 specification and roadmap; docs/epic/ is superseded by the browser-storage pivot
 ```
@@ -607,29 +623,50 @@ is read when you edit, filter or open a row, and the server never loads a browse
 
 **Posting-page reader (`src/import/jobPageIngest.js`, `POST /api/imports/job-pages`).** Pull Alerts sends
 the links of the rows the merge just inserted to the server in batches of at most `JOB_PAGE_BATCH` (12), the
-route reads at most `MAX_CONCURRENT_PAGES` (4) pages at once and answers one result per link. One
-`ingestJobPage(url)` per row:
+route reads at most `MAX_CONCURRENT_PAGES` (4) pages at once and answers one result per link. Text comes
+first and fields second, so nothing parses raw markup or raw PDF bytes. One `ingestJobPage(url)` per row:
 
-- fetches the posting **into memory only** (`GET`, `FETCH_TIMEOUT_MS` = 15 s, `MAX_PAGE_CHARS` cap),
-  refuses an answer that is not HTML, turns it into readable text with the same `htmlToText` the `.eml`
-  reader uses, and drops the markup inside the same function — no raw HTML is written to disk, kept between
-  pages or handed to a caller;
+- fetches the posting **into memory only** (`GET`, `FETCH_TIMEOUT_MS` = 15 s, `MAX_PAGE_CHARS` cap) and
+  accepts an HTML page or a PDF (`application/pdf`, or a `.pdf` link), refusing anything else;
+- **normalises to Markdown first**: an HTML page is stripped of scripts, styles, navigation, headers,
+  footers, forms and comments and turned into Markdown-ish text by `src/import/htmlToMarkdown.js`; a PDF's
+  Flate-compressed content streams are inflated and the text they draw is read out, line by line, by
+  `src/import/pdfText.js` (Node's own `zlib`, no PDF dependency, no browser). The markup and the PDF bytes
+  are dropped inside the same function — neither is written to disk, kept between pages or handed to a
+  caller;
+- keeps the **Markdown in an in-memory cache** (`src/import/markdownCache.js`, `MAX_CACHED_MARKDOWN` = 120
+  entries, oldest dropped first), so a re-parse is a read and `GET /api/imports/markdown-cache` shows the
+  text each posting was turned into;
+- runs the **three-pass extractor** (`src/domain/academicExtract.js`) over that Markdown: pass 1 reads the
+  shared header/label rules (over the title, every line and the whole text, plus `PI:`, `Advisor:`,
+  `Supervisor:`, `Contact:`, `Reports to`), pass 2 runs an independent pattern family (plural
+  `Professors A and B`, `between May and July 2027`, `the appointment is for one year`) and falls back to a
+  filename hint (`Ji PreDoc Ad 2026.pdf` → `Ji (filename)`) only when no pass found a PI, and pass 3 scores
+  the chunks with TF-IDF for the words each field asks about and re-reads the highest-scoring ones. A
+  configured `JOBTRACKER_EXTRACT_API_URL` swaps pass 3's ranking for an external scoring endpoint, falls
+  back to the local score on any failure, and is unset by default;
 - keeps the **short salary range** and nothing more verbose (`$109K/yr - $214K/yr` → `$109K–$214K`,
   `$45/hr` → `$45/hr`), rejecting anything outside a plausible yearly band so a `$1` or a `$9,000,000` in
   nav text is not a salary, plus its numeric bounds capped at `MAX_SALARY_BOUND` ($200K) so they agree with
   the salary filter;
 - names the board the link's host belongs to (`detectBoardFromUrl`), and `''` when the host names none;
-- keeps **no responsibilities paragraph** — a job keeps its direct link (`Open ↗`) and nothing bulky;
-- keyword-search the text for `sponsor`, `sponsorship`, `F-1`, `OPT`, `CPT`, `visa`, `H-1B`,
-  `authorization` and `work authorization` (whole words, so *optional* is not an OPT), and keep **only the
+- keeps **no duties paragraph** — a job keeps its direct link (`Open ↗`) and nothing bulky;
+- keyword-searches the text for `sponsor`, `sponsorship`, `F-1`, `OPT`, `CPT`, `visa`, `H-1B`,
+  `authorization` and `work authorization` (whole words, so *optional* is not an OPT), and keeps **only the
   full sentence(s)** that match, at most three, each 25–240 characters, with a prose check that rejects
-  fragments, nav chrome, cookie/privacy notices and anything carrying a URL.
+  fragments, nav chrome, cookie/privacy notices and anything carrying a URL;
+- reports a **parse status** (`ok`, `unmatched`, `no-text-pdf`, `fetch-failed`), a **confidence** in 0..1
+  (agreement between the passes raises it, a filename hint lowers it) and a short **snippet** of the text
+  that was read.
 
-`applyJobPageFacts` in `public/storage.js` merges the answers: a board, a salary or a sponsorship sentence is
-filled in only where the row is still empty, a board you set by hand is never touched, and the numeric bounds
-are not stored because the filter reads them off the salary text. A page that answered 403, that timed out or
-that was not HTML contributes nothing — the row stays as the alert described it, the merge that already
-happened is never undone, and the rest of the batch still arrives.
+`applyJobPageFacts` in `public/storage.js` merges the answers: a board, a salary, a sponsorship sentence or an
+academic field is filled in only where the row is still empty, a board you set by hand is never touched, and
+the numeric bounds are not stored because the filter reads them off the salary text. The parse report
+(`parseStatus`, `parseConfidence`, `parseSnippet`) is recorded for every link that answered, a failed fetch
+included, and the inspector shows it under the academic block (the snippet in the tooltip of an empty
+academic cell too), so a row whose fields stayed blank says why. A page that answered 403, that timed out or
+that was neither HTML nor a PDF contributes nothing — the row stays as the alert described it, the merge that
+already happened is never undone, and the rest of the batch still arrives.
 
 `authorizationSentences`, `shortSalaryOf`, `salaryFactsOf`, `looksLikeProse`, `parseJobPageText`,
 `ingestJobPage` and `ingestJobPages` are exported; `node src/import/jobPageIngest.js <url>` prints what a page

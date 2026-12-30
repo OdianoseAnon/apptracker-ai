@@ -37,6 +37,7 @@ import {
   presetBoardLabel,
 } from '../src/domain/boards.js';
 import { annualSalaryOf, SALARY_RANGES, salaryRangeOf, salaryRangeIncludes } from '../src/domain/salary.js';
+import { boardLabelKey } from '../src/domain/boardLabels.js';
 import {
   ACADEMIC_COLUMNS,
   MAX_ACADEMIC_TEXT,
@@ -130,6 +131,10 @@ const MAX_SPONSOR_EVIDENCE = 240;
 const MAX_RESPONSIBILITIES = 1200;
 /** Longest salary text a posting page may write into a row. */
 const MAX_SALARY_TEXT = 120;
+/** Longest text preview of a posting's Markdown a row keeps. */
+const MAX_PARSE_SNIPPET = 240;
+/** The parse states a posting fetch may report; anything else is stored as "". */
+const PARSE_STATUSES = Object.freeze(['ok', 'unmatched', 'no-text-pdf', 'fetch-failed']);
 /** Control characters that never belong in stored responsibilities (newline is kept). */
 const CONTROL_CHARS = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g;
 
@@ -500,6 +505,9 @@ function makeJob(fields, fixed) {
     expectedStartDate: fields.expectedStartDate ?? '',
     duration: fields.duration ?? '',
     extensionRange: fields.extensionRange ?? '',
+    parseStatus: fields.parseStatus ?? '',
+    parseConfidence: fields.parseConfidence ?? null,
+    parseSnippet: fields.parseSnippet ?? '',
   };
 }
 
@@ -569,7 +577,21 @@ function coerceJob(raw) {
     sourceFolder: normalizeSourceFolder(raw.sourceFolder),
     sourceTag: sourceTagOf(raw.sourceFolder),
     ...academicFieldsOf(raw),
+    parseStatus: PARSE_STATUSES.includes(raw.parseStatus) ? raw.parseStatus : '',
+    parseConfidence: parseConfidenceOf(raw.parseConfidence),
+    parseSnippet: singleLine(raw.parseSnippet, MAX_PARSE_SNIPPET),
   };
+}
+
+/**
+ * The confidence a stored record carries: a number between 0 and 1, or null
+ * when the record was never parsed.
+ * @param {unknown} value
+ * @returns {number | null}
+ */
+function parseConfidenceOf(value) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return null;
+  return Math.round(Math.min(1, Math.max(0, value)) * 100) / 100;
 }
 
 /**
@@ -1308,7 +1330,10 @@ function normalizeSalaryRangeFilter(value) {
  *   `folder` keeps the rows whose source folder is that folder (its tag, so
  *   case and punctuation never matter); `q` looks in the title, company, notes,
  *   source folder and every academic field; `columnFilters` holds one condition
- *   per table column, keyed by column id, and every condition must hold
+ *   per table column, keyed by column id, and every condition must hold;
+ *   `board` is compared on the short board label (`shortBoardLabel`), so the
+ *   clean name the dropdown offers finds every job of that board whatever raw
+ *   bookmark title the folder gave it
  * @returns {Record<string, any>[]}
  * @throws {StoreError} VALIDATION_ERROR for an unknown filter, sort value or column condition
  */
@@ -1351,7 +1376,7 @@ export function listJobs(data, filters = {}) {
     .filter((job) => {
       if (archive === 'only' ? !isArchived(job) : isArchived(job)) return false;
       if (stage !== '' && job.stage !== stage) return false;
-      if (board !== '' && job.sourceBoard.toLowerCase() !== board.toLowerCase()) return false;
+      if (board !== '' && boardLabelKey(job.sourceBoard) !== boardLabelKey(board)) return false;
       if (folder !== '' && sourceTagOf(job.sourceFolder) !== folderTag) return false;
       if (sponsorship !== null && !sponsorship.includes(job.sponsorshipStatus)) return false;
       if (optCpt !== null && !optCpt.includes(job.optCptStatus)) return false;
@@ -1727,6 +1752,11 @@ function wholeSentencesOf(sentences) {
  * the same way. The numeric salary bounds stay in the route's answer and are not
  * stored, because the salary filter reads bounds off the salary text with the
  * same rules.
+ *
+ * The parse report is recorded for every link that answered, a failed fetch
+ * included: `parseStatus` (`ok`, `unmatched`, `no-text-pdf`, `fetch-failed`),
+ * `parseConfidence` and the short `parseSnippet` preview, so a row whose fields
+ * stayed blank says why.
  * @param {Record<string, any>} data the document, mutated in place
  * @param {any[]} results the `results` of POST /api/imports/job-pages, one entry per link
  * @param {string} [now] ISO timestamp, injectable for tests
@@ -1736,7 +1766,8 @@ export function applyJobPageFacts(data, results, now = nowIso()) {
   const list = Array.isArray(results) ? results : [];
   const byUrl = new Map();
   for (const entry of list) {
-    if (entry === null || typeof entry !== 'object' || entry.ok !== true) continue;
+    if (entry === null || typeof entry !== 'object') continue;
+    if (entry.ok !== true && entry.ok !== false) continue;
     const url = normalizeJobUrl(entry.url);
     if (url !== null) byUrl.set(url, entry);
   }
@@ -1751,22 +1782,40 @@ export function applyJobPageFacts(data, results, now = nowIso()) {
     matched += 1;
     let changed = false;
 
-    const board = normalizeBoardLabel(facts.board);
-    if (job.sourceBoardManual !== true && textOf(job.sourceBoard) === '' && board !== '') {
-      job.sourceBoard = board;
+    if (facts.ok === true) {
+      const board = normalizeBoardLabel(facts.board);
+      if (job.sourceBoardManual !== true && textOf(job.sourceBoard) === '' && board !== '') {
+        job.sourceBoard = board;
+        changed = true;
+      }
+      const salary = textOf(facts.salaryRange).trim().slice(0, MAX_SALARY_TEXT);
+      if (textOf(job.salary) === '' && salary !== '') {
+        job.salary = salary;
+        changed = true;
+      }
+      const evidence = wholeSentencesOf(facts.authorization);
+      if (textOf(job.sponsorEvidence) === '' && evidence !== '') {
+        job.sponsorEvidence = evidence;
+        changed = true;
+      }
+      if (fillAcademicFields(job, academicFieldsOf(facts.academic))) changed = true;
+    }
+
+    const status = PARSE_STATUSES.includes(facts.parseStatus) ? facts.parseStatus : '';
+    if (status !== '' && job.parseStatus !== status) {
+      job.parseStatus = status;
       changed = true;
     }
-    const salary = textOf(facts.salaryRange).trim().slice(0, MAX_SALARY_TEXT);
-    if (textOf(job.salary) === '' && salary !== '') {
-      job.salary = salary;
+    const confidence = parseConfidenceOf(facts.parseConfidence);
+    if (confidence !== null && job.parseConfidence !== confidence) {
+      job.parseConfidence = confidence;
       changed = true;
     }
-    const evidence = wholeSentencesOf(facts.authorization);
-    if (textOf(job.sponsorEvidence) === '' && evidence !== '') {
-      job.sponsorEvidence = evidence;
+    const snippet = singleLine(facts.snippet, MAX_PARSE_SNIPPET);
+    if (snippet !== '' && job.parseSnippet !== snippet) {
+      job.parseSnippet = snippet;
       changed = true;
     }
-    if (fillAcademicFields(job, academicFieldsOf(facts.academic))) changed = true;
     if (changed) {
       job.updatedAt = now;
       updated += 1;

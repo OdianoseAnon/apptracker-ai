@@ -20,6 +20,12 @@
  *   leading `~` in it are expanded.
  *
  * Leave both unset and `GET /api/imports/alerts-file` answers 501.
+ *
+ * `JOBTRACKER_EXTRACT_API_URL` (and the optional `JOBTRACKER_EXTRACT_API_KEY`)
+ * switch the extraction pipeline's pass-3 retrieval from its bundled TF-IDF
+ * score to an external scoring endpoint. Both are unset by default, so nothing
+ * leaves the machine unless the user configures an endpoint; a call that fails
+ * falls back to the local score.
  */
 
 import fs from 'node:fs';
@@ -42,6 +48,7 @@ const ENV_FILE_KEYS = new Set([
   'JOBTRACKER_HOST', 'JOBTRACKER_PORT', 'JOBTRACKER_BOOKMARKS_PATH', 'JOBTRACKER_BOOKMARKS_FOLDER',
   'JOBTRACKER_GMAIL_QUERY', 'GMAIL_USER', 'GMAIL_APP_PASSWORD',
   'JOBTRACKER_ALERTS_FILE', 'JOBTRACKER_ALERTS_URL', 'JOBTRACKER_ALERTS_TOKEN',
+  'JOBTRACKER_EXTRACT_API_URL', 'JOBTRACKER_EXTRACT_API_KEY',
 ]);
 
 /**
@@ -142,11 +149,12 @@ function parsePort(raw) {
 }
 
 /**
- * @param {unknown} raw the configured `JOBTRACKER_ALERTS_URL`
+ * @param {unknown} raw the configured URL
+ * @param {string} [name] the env var it came from, for the error message
  * @returns {string | null} the URL, or null when it is unset or blank
  * @throws {Error} when it is set but not an http(s) URL
  */
-function parseFeedUrl(raw) {
+function parseFeedUrl(raw, name = 'JOBTRACKER_ALERTS_URL') {
   const text = String(raw ?? '').trim();
   if (text === '') return null;
   let parsed;
@@ -158,7 +166,7 @@ function parseFeedUrl(raw) {
   if (parsed === null || (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') || parsed.host === '') {
     // Never echo a query string: it could be a token.
     throw new Error(
-      `JOBTRACKER_ALERTS_URL must be the http(s):// address of the Apps Script web app, e.g. https://script.google.com/macros/s/.../exec, got "${text.split('?')[0]}"`,
+      `${name} must be the http(s):// address of the Apps Script web app, e.g. https://script.google.com/macros/s/.../exec, got "${text.split('?')[0]}"`,
     );
   }
   return parsed.toString();
@@ -170,6 +178,7 @@ function parseFeedUrl(raw) {
  * @returns {{
  *   host: string, port: number, bookmarksPath: string | null, folderPath: string,
  *   alertsFeedPath: string | null, alertsFeedUrl: string | null, alertsFeedToken: string | null,
+ *   extract: { apiUrl: string | null, apiKey: string },
  *   gmail: { user: string, appPassword: string, query: string },
  * }}
  */
@@ -202,6 +211,11 @@ export function loadConfig(env = process.env, options = {}) {
   const rawAlertsToken = String(values.JOBTRACKER_ALERTS_TOKEN ?? '').trim();
   const alertsFeedToken = rawAlertsToken === '' ? null : rawAlertsToken;
 
+  // The optional pass-3 retrieval endpoint: off unless a URL is set, so the
+  // extractor uses its bundled TF-IDF score by default.
+  const extractApiUrl = parseFeedUrl(values.JOBTRACKER_EXTRACT_API_URL, 'JOBTRACKER_EXTRACT_API_URL');
+  const extractApiKey = String(values.JOBTRACKER_EXTRACT_API_KEY ?? '').trim();
+
   return Object.freeze({
     host,
     port: parsePort(values.JOBTRACKER_PORT),
@@ -210,6 +224,7 @@ export function loadConfig(env = process.env, options = {}) {
     alertsFeedPath,
     alertsFeedUrl,
     alertsFeedToken,
+    extract: Object.freeze({ apiUrl: extractApiUrl, apiKey: extractApiKey }),
     gmail: Object.freeze({ user: gmailUser, appPassword: gmailPassword, query: gmailQuery }),
   });
 }

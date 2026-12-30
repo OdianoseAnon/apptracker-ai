@@ -354,6 +354,52 @@ test('applyJobPageFacts fills the academic facts a posting page states and never
   assert.equal(job.updatedAt, T2, 'a page that filled nothing in does not move the timestamp');
 });
 
+test('applyJobPageFacts records the parse report, a failed fetch included', () => {
+  const data = emptyData();
+  mergeAlerts(data, {
+    items: [
+      { url: 'https://www.nber.org/job-openings/ra', title: 'Research Assistant', company: 'NBER' },
+      { url: 'https://www.nber.org/job-openings/scan', title: 'Scanned advert', company: 'NBER' },
+    ],
+  }, T1);
+
+  const outcome = applyJobPageFacts(data, [
+    {
+      url: 'https://www.nber.org/job-openings/ra', ok: true, reason: '', board: '', salaryRange: '$60K–$70K',
+      authorization: [], academic: { pis: ['Yunan Ji'] },
+      parseStatus: 'ok', parseConfidence: 0.83, snippet: 'Economics Predoctoral Fellowship at Georgetown University',
+    },
+    {
+      url: 'https://www.nber.org/job-openings/scan', ok: false, reason: 'the page answered 403', board: '',
+      salaryRange: '', authorization: [], academic: {}, parseStatus: 'fetch-failed', parseConfidence: 0, snippet: '',
+    },
+  ], T2);
+  assert.deepEqual(outcome, { matched: 2, updated: 2 });
+
+  const [ra, scan] = data.jobs;
+  assert.equal(ra.parseStatus, 'ok');
+  assert.equal(ra.parseConfidence, 0.83);
+  assert.equal(ra.parseSnippet, 'Economics Predoctoral Fellowship at Georgetown University');
+  assert.deepEqual(ra.pis, ['Yunan Ji']);
+  assert.equal(ra.salary, '$60K–$70K');
+  assert.equal(scan.parseStatus, 'fetch-failed', 'a failed fetch still says why the row is blank');
+  assert.equal(scan.parseConfidence, 0);
+  assert.equal(scan.salary, '', 'a failed fetch fills nothing but the report');
+  assert.deepEqual(scan.pis, []);
+
+  const coerced = coerceData({
+    jobs: [
+      { id: 1, title: 'Row', parseStatus: 'nope', parseConfidence: 4, parseSnippet: 'x'.repeat(400) },
+      { id: 2, title: 'Old row' },
+    ],
+  });
+  assert.equal(coerced.jobs[0].parseStatus, '', 'an unknown parse status is dropped');
+  assert.equal(coerced.jobs[0].parseConfidence, 1, 'a confidence out of range is clamped');
+  assert.equal(coerced.jobs[0].parseSnippet.length, 240, 'the preview is capped');
+  assert.equal(coerced.jobs[1].parseStatus, '', 'a record saved before the report existed loads with an empty one');
+  assert.equal(coerced.jobs[1].parseConfidence, null);
+});
+
 test('an alert item titled with an [image: …] caption is skipped, never saved as a job', () => {
   const data = emptyData();
   const run = mergeAlerts(data, {

@@ -48,7 +48,7 @@ test('the Board badge and the Board detail row are drawn only for a job that has
   assert.ok(JS.includes('function boardOf(job)'));
   assert.ok(JS.includes('const board = boardOf(job);'));
   assert.ok(JS.includes("if (board !== '') line2.appendChild(boardBadge(board));"));
-  assert.ok(JS.includes("if (board !== '') addRow(meta, 'Board', boardValue(job, board));"));
+  assert.ok(JS.includes("if (board !== '') addRow(meta, 'Board', boardValue(job, shortBoardLabel(board) || board));"));
   assert.ok(!JS.includes('boardBadge(job.sourceBoard)'), 'no badge straight from the raw field');
   assert.ok(!JS.includes("addTextRow(meta, 'Board', job.sourceBoard)"), 'no blank Board row');
 });
@@ -504,26 +504,31 @@ test('a Rejected job is archived out of the active list and comes back through t
   assert.ok(JS.includes('Nothing archived'), 'the empty Archive explains itself');
 });
 
-test('the Salary filter stops at $200K and the Location input offers the US dropdown', () => {
+test('the Salary filter offers $10k buckets to $200k and the Location filter is a state dropdown', () => {
   const html = fs.readFileSync(path.join(HERE, '..', 'public', 'index.html'), 'utf8');
-  assert.ok(JS.includes("dom.salaryRange.appendChild(el('option', { text: 'Any', attrs: { value: '' } }));"));
-  assert.ok(JS.includes('for (const range of state.meta.salaryRanges) {'), 'the brackets come from SALARY_RANGES');
-  assert.equal(JS.includes('$200K+'), false, 'no $200K+ choice is drawn by the page');
   assert.match(html, /<select id="salary-range"><\/select>/);
-  assert.match(
-    html,
-    /<input type="text" id="location-filter" class="location-filter" list="us-locations" placeholder="City, ST or Remote" autocomplete="off">/,
-  );
-  assert.match(html, /<datalist id="us-locations"><\/datalist>/);
+  assert.match(html, /<select id="location-filter"><\/select>/);
+  assert.match(html, /<select id="city-filter" class="city-filter"><\/select>/);
+  assert.equal(html.includes('<datalist'), false, 'no free-text datalist is left in the page');
+  assert.equal(html.includes('type="text" id="location-filter"'), false, 'the free-text location input is gone');
+  assert.equal(JS.includes('$200K+'), false, 'no $200K+ choice is drawn by the page');
+  assert.equal(JS.includes('textCellInput'), false, 'the free-text table cell input is gone');
   for (const call of [
     'function locationField()',
     'grid.appendChild(locationField());',
-    "input.setAttribute('list', 'us-locations');",
-    "if (columnId === 'location') return textCellInput(job, 'location', 'us-locations');",
-    'for (const place of US_CITY_STATES) {',
+    'grid.appendChild(salaryField());',
+    'for (const option of US_LOCATION_FILTER_OPTIONS) {',
+    'for (const option of state.meta.salaryOptions) {',
+    'function salaryCell(job)',
+    'function locationCell(job)',
+    "if (columnId === 'salary') return salaryCell(job);",
+    "if (columnId === 'location') return locationCell(job);",
+    'function boardGroups()',
   ]) {
     assert.ok(JS.includes(call), `app.js must contain ${call}`);
   }
+  assert.match(CSS, /\.filters \{[^}]*flex-wrap: wrap;/, 'the filter bar wraps instead of clipping');
+  assert.equal(/\.filters \{[^}]*overflow-x: auto/.test(CSS), false, 'the filter bar never scrolls sideways');
 });
 
 test('every card and every table row carries its own Delete button and its board tint', () => {
