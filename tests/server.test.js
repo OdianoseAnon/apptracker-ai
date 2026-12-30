@@ -111,6 +111,8 @@ test('the page, its modules and the shared rule modules are served with the righ
       '/src/domain/usLocations.js',
       '/src/domain/emailMessage.js',
       '/src/domain/alertParser.js',
+      '/src/domain/academicFields.js',
+      '/src/domain/pdfReport.js',
     ]) {
       const response = await fetch(`${base}${file}`);
       assert.equal(response.status, 200, `${file} must be served`);

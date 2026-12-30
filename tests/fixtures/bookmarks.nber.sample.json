@@ -1,0 +1,43 @@
+{
+  "checksum": "fixture-nber",
+  "version": 1,
+  "roots": {
+    "bookmark_bar": {
+      "type": "folder", "name": "Bookmarks bar", "id": "1",
+      "guid": "22222222-2222-4222-8222-000000000001", "date_added": "13442453476840876",
+      "children": [
+        { "type": "folder", "name": "jobs", "id": "2",
+          "guid": "22222222-2222-4222-8222-000000000002", "date_added": "13442453476840876",
+          "children": [
+            { "type": "url", "name": "Backend Engineer", "id": "3",
+              "guid": "22222222-2222-4222-8222-000000000003", "date_added": "13442465399389775",
+              "url": "https://jobs.contoso.example/p/123" }
+          ] },
+        { "type": "folder", "name": "NBER", "id": "4",
+          "guid": "22222222-2222-4222-8222-000000000004", "date_added": "13442453476840876",
+          "children": [
+            { "type": "url", "name": "Predoctoral Research Assistant - Prof. Jane Doe - Department of Economics - Harvard University (Summer 2026 start, 1 year, renewable)", "id": "5",
+              "guid": "22222222-2222-4222-8222-000000000005", "date_added": "13442465399389775",
+              "url": "https://www.nber.org/job-openings/predoctoral-research-assistant" },
+            { "type": "url", "name": "Research Assistant (start July 2026, 12 months, with possibility of extension, up to 1 additional year) - University of Chicago", "id": "6",
+              "guid": "22222222-2222-4222-8222-000000000006", "date_added": "13442465399389775",
+              "url": "https://www.nber.org/job-openings/research-assistant-chicago" },
+            { "type": "folder", "name": "2026", "id": "7",
+              "guid": "22222222-2222-4222-8222-000000000007", "date_added": "13442465399389775",
+              "children": [
+                { "type": "url", "name": "Predoc application (Fall 2026 start, 2 years, no extension)", "id": "8",
+                  "guid": "22222222-2222-4222-8222-000000000008", "date_added": "13442465399389775",
+                  "url": "https://www.nber.org/job-openings/predoc-application" }
+              ] },
+            { "type": "url", "name": "NBER bookmarklet", "id": "9",
+              "guid": "22222222-2222-4222-8222-000000000009", "date_added": "13442465399389775",
+              "url": "javascript:void(0)" }
+          ] }
+      ]
+    },
+    "other": { "type": "folder", "name": "Other bookmarks", "id": "10",
+      "guid": "22222222-2222-4222-8222-000000000010", "date_added": "13442453476840876", "children": [] },
+    "synced": { "type": "folder", "name": "Mobile bookmarks", "id": "11",
+      "guid": "22222222-2222-4222-8222-000000000011", "date_added": "13442453476840876", "children": [] }
+  }
+}

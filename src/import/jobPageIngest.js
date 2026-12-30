@@ -24,6 +24,7 @@
 import { pathToFileURL } from 'node:url';
 import { detectBoardFromUrl } from '../domain/alertParser.js';
 import { htmlToText } from '../domain/emailMessage.js';
+import { parseAcademicFields } from '../domain/academicFields.js';
 import { MAX_SALARY_BOUND, annualSalaryOf } from '../domain/salary.js';
 import { normalizeJobUrl } from '../domain/url.js';
 
@@ -259,15 +260,19 @@ export function shortSalaryOf(text) {
 
 /**
  * Everything a page is allowed to contribute to a job row: the short salary
- * range with its yearly bounds, and the authorization sentence(s). Pure, so a
- * test can feed it text.
+ * range with its yearly bounds, the authorization sentence(s) and the academic
+ * facts a PI-facing posting states (PI(s), department, university, expected
+ * start, duration, extension), read by the same rules the bookmark import uses.
+ * Pure, so a test can feed it text.
  * @param {unknown} text the readable text of a job page
- * @returns {{ salaryRange: string, salaryMin: number | null, salaryMax: number | null, authorization: string[] }}
+ * @returns {{ salaryRange: string, salaryMin: number | null, salaryMax: number | null,
+ *   authorization: string[], academic: Record<string, string | string[]> }}
  */
 export function parseJobPageText(text) {
   return {
     ...salaryFactsOf(text),
     authorization: authorizationSentences(text),
+    academic: parseAcademicFields({ text }),
   };
 }
 
@@ -294,10 +299,14 @@ function contentTypeOf(response) {
  * @param {string} url the normalized link, or "" when the link itself was unusable
  * @param {string} reason why the page contributed nothing
  * @returns {{ url: string, ok: boolean, reason: string, board: string, salaryRange: string,
- *   salaryMin: number | null, salaryMax: number | null, authorization: string[] }}
+ *   salaryMin: number | null, salaryMax: number | null, authorization: string[],
+ *   academic: Record<string, string | string[]> }}
  */
 function unreadable(url, reason) {
-  return { url, ok: false, reason, board: '', salaryRange: '', salaryMin: null, salaryMax: null, authorization: [] };
+  return {
+    url, ok: false, reason, board: '', salaryRange: '', salaryMin: null, salaryMax: null,
+    authorization: [], academic: {},
+  };
 }
 
 /**
@@ -312,6 +321,7 @@ function unreadable(url, reason) {
  * @returns {Promise<{
  *   url: string, ok: boolean, reason: string, board: string, salaryRange: string,
  *   salaryMin: number | null, salaryMax: number | null, authorization: string[],
+ *   academic: Record<string, string | string[]>,
  * }>} `ok: false` with a short `reason` when the page could not be read
  */
 export async function ingestJobPage(rawUrl, options = {}) {
@@ -365,7 +375,8 @@ export async function ingestJobPage(rawUrl, options = {}) {
  * @param {{ fetch?: typeof fetch, timeoutMs?: number, signal?: AbortSignal, concurrency?: number }} [options]
  *   `concurrency` is clamped to 1..MAX_CONCURRENT_PAGES
  * @returns {Promise<{ url: string, ok: boolean, reason: string, board: string, salaryRange: string,
- *   salaryMin: number | null, salaryMax: number | null, authorization: string[] }[]>}
+ *   salaryMin: number | null, salaryMax: number | null, authorization: string[],
+ *   academic: Record<string, string | string[]> }[]>}
  */
 export async function ingestJobPages(urls, options = {}) {
   const list = Array.isArray(urls) ? urls.filter((url) => typeof url === 'string' && url.trim() !== '') : [];

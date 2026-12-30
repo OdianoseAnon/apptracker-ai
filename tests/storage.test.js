@@ -18,6 +18,7 @@ import {
   getJob,
   isArchived,
   listBoards,
+  listFolders,
   listJobs,
   loadData,
   purgePlaceholderJobs,
@@ -156,6 +157,14 @@ test('createJob fills the defaults a manual job needs', () => {
     sponsorEvidence: '',
     sponsorshipStatus: 'unknown',
     responsibilities: '',
+    sourceFolder: '',
+    sourceTag: '',
+    pis: [],
+    department: '',
+    university: '',
+    expectedStartDate: '',
+    duration: '',
+    extensionRange: '',
   });
   assert.equal(data.nextJobId, 2);
   assert.deepEqual(data.events, [{ id: 1, jobId: 1, fromStage: null, toStage: 'saved', changedAt: T1 }]);
@@ -610,14 +619,16 @@ test('listJobs sorts by board, salary and sponsorship with gaps last either way'
   ]);
 });
 
-test('TABLE_COLUMNS holds the thirteen table columns in order', () => {
+test('TABLE_COLUMNS holds the table columns in order', () => {
   assert.deepEqual(TABLE_COLUMNS.map((column) => column.id), [
     'title', 'board', 'jobUrl', 'posted', 'deadline', 'salary', 'location', 'minYearsExp',
     'isContract', 'optCpt', 'sponsors', 'stage', 'responsibilities',
+    'pis', 'department', 'university', 'expectedStartDate', 'duration', 'extensionRange', 'folder',
   ]);
   assert.deepEqual(TABLE_COLUMNS.map((column) => column.label), [
     'Position', 'Board', 'Job Link', 'Posted', 'Deadline', 'Salary', 'Location', 'Exp (yrs)',
     'Contract', 'OPT/CPT', 'Sponsors', 'Stage', 'Responsibilities',
+    'PI(s)', 'Department', 'University', 'Start', 'Duration', 'Extension', 'Folder',
   ]);
 });
 
@@ -674,7 +685,13 @@ test('the CSV export carries the board and metadata columns', () => {
   }, T1);
   const csv = toCsv(listJobs(data, {}));
   const header = csv.replace('\uFEFF', '').split('\r\n')[0];
-  assert.equal(header.endsWith('Board URL,Contract,Contract months,Exp (yrs),OPT/CPT,Sponsors,Sponsor evidence,Responsibilities'), true);
+  assert.equal(
+    header.endsWith(
+      'Board URL,Contract,Contract months,Exp (yrs),OPT/CPT,Sponsors,Sponsor evidence,Responsibilities,'
+      + 'PI(s),Department,University,Expected start,Duration,Extension,Folder',
+    ),
+    true,
+  );
   const row = csv.replace('\uFEFF', '').split('\r\n')[1];
   assert.equal(row.includes('https://boards.acme.example/jobs'), true);
   assert.equal(row.includes('Yes (12m)'), true);
@@ -838,3 +855,117 @@ test('purgePlaceholderJobs deletes [image: …] rows and their history, leaving 
   assert.equal(data.nextJobId, 4, 'ids are never reused after the cleanup');
   assert.equal(trailing.title.startsWith('Software Engineer'), true, 'the row itself is what was removed, not renamed');
 });
+
+test('createJob and updateJob store the PI-facing facts and the source folder', () => {
+  const data = emptyData();
+  const job = createJob(data, {
+    title: 'Predoctoral Research Assistant',
+    pis: 'Prof. Jane Doe; John Smith',
+    department: 'Department of Economics',
+    university: 'Harvard University',
+    expectedStartDate: 'Summer 2026',
+    duration: '1 year',
+    extensionRange: 'Renewable',
+    sourceFolder: 'NBER',
+  }, T1);
+  assert.deepEqual(job.pis, ['Jane Doe', 'John Smith']);
+  assert.equal(job.sourceFolder, 'NBER');
+  assert.equal(job.sourceTag, 'nber');
+  assert.equal(job.department, 'Department of Economics');
+  assert.equal(job.university, 'Harvard University');
+  assert.equal(job.expectedStartDate, 'Summer 2026');
+  assert.equal(job.duration, '1 year');
+  assert.equal(job.extensionRange, 'Renewable');
+
+  const edited = updateJob(data, job.id, { university: '  Harvard   University ', sourceFolder: 'NBER 2026' }, T2);
+  assert.equal(edited.university, 'Harvard University', 'the text is stored as one tidy line');
+  assert.equal(edited.sourceFolder, 'NBER 2026');
+  assert.equal(edited.sourceTag, 'nber-2026');
+  assert.equal(edited.duration, '1 year', 'a field an update leaves out keeps its value');
+  assert.deepEqual(edited.pis, ['Jane Doe', 'John Smith']);
+
+  for (const [patch, field] of [
+    [{ pis: 42 }, 'pis'],
+    [{ university: 42 }, 'university'],
+    [{ duration: ['1 year'] }, 'duration'],
+    [{ sourceFolder: 7 }, 'sourceFolder'],
+  ]) {
+    const err = thrownBy(() => updateJob(data, job.id, patch, T3));
+    assert.equal(err.code, 'VALIDATION_ERROR', JSON.stringify(patch));
+    assert.equal(err.field, field, JSON.stringify(patch));
+  }
+  assert.equal(getJob(data, job.id).job.university, 'Harvard University', 'a refused update changes nothing');
+});
+
+test('coerceData fills the academic defaults of an older document', () => {
+  const data = coerceData({
+    jobs: [
+      { id: 1, title: 'Old row' },
+      {
+        id: 2, title: 'Odd row', pis: 'Prof. Jane Doe', department: 7, university: 'Harvard University',
+        expectedStartDate: null, duration: ['x'], extensionRange: 'Renewable', sourceFolder: 'NBER 2026',
+      },
+    ],
+  });
+  const old = data.jobs[0];
+  assert.equal(old.sourceFolder, '');
+  assert.equal(old.sourceTag, '');
+  assert.deepEqual(old.pis, []);
+  assert.equal(old.department, '');
+  assert.equal(old.university, '');
+  assert.equal(old.expectedStartDate, '');
+  assert.equal(old.duration, '');
+  assert.equal(old.extensionRange, '');
+
+  const odd = data.jobs[1];
+  assert.deepEqual(odd.pis, ['Jane Doe'], 'a name list stored as text is read back as a list');
+  assert.equal(odd.department, '', 'a value that is not text is dropped');
+  assert.equal(odd.university, 'Harvard University');
+  assert.equal(odd.expectedStartDate, '');
+  assert.equal(odd.duration, '');
+  assert.equal(odd.extensionRange, 'Renewable');
+  assert.equal(odd.sourceFolder, 'NBER 2026');
+  assert.equal(odd.sourceTag, 'nber-2026');
+});
+
+test('listFolders counts the source folders and the folder filter keeps one of them', () => {
+  const data = emptyData();
+  createJob(data, { title: 'RA one', sourceFolder: 'NBER' }, T1);
+  createJob(data, { title: 'RA two', sourceFolder: 'nber' }, T2);
+  createJob(data, { title: 'Predoc', sourceFolder: 'NBER 2026' }, T3);
+  createJob(data, { title: 'Plain job' }, T3);
+  const archived = createJob(data, { title: 'Old RA', sourceFolder: 'NBER' }, T1);
+  updateJob(data, archived.id, { stage: 'rejected' }, T2);
+
+  assert.deepEqual(listFolders(data), [
+    { folder: 'NBER', count: 2 },
+    { folder: 'NBER 2026', count: 1 },
+  ], 'folders that differ only by case are one folder, and the archive is left out');
+  assert.deepEqual(listFolders(data, { archive: 'only' }), [{ folder: 'NBER', count: 1 }]);
+
+  const titles = (filters) => listJobs(data, { sort: 'title_asc', ...filters }).map((job) => job.title);
+  assert.deepEqual(titles({ folder: 'NBER' }), ['RA one', 'RA two']);
+  assert.deepEqual(titles({ folder: 'nber' }), ['RA one', 'RA two'], 'case never matters');
+  assert.deepEqual(titles({ folder: 'NBER 2026' }), ['Predoc']);
+  assert.deepEqual(titles({ folder: 'nber 2026' }), ['Predoc'], 'spacing and punctuation never matter');
+  assert.deepEqual(titles({ folder: 'jobs' }), [], 'a folder nobody came from matches nothing');
+  assert.deepEqual(titles({ folder: 'NBER', archive: 'only' }), ['Old RA'], 'the archive filter still applies');
+});
+
+test('the search box looks in the folder and the PI-facing fields', () => {
+  const data = emptyData();
+  createJob(data, {
+    title: 'Predoctoral Research Assistant', sourceFolder: 'NBER', pis: ['Jane Doe'],
+    department: 'Department of Economics', university: 'Harvard University', duration: '1 year',
+  }, T1);
+  createJob(data, { title: 'Data Analyst', company: 'Contoso' }, T2);
+  const found = (q) => listJobs(data, { q, sort: 'title_asc' }).map((job) => job.title);
+  assert.deepEqual(found('nber'), ['Predoctoral Research Assistant'], 'the folder is searched');
+  assert.deepEqual(found('jane doe'), ['Predoctoral Research Assistant'], 'the PI is searched');
+  assert.deepEqual(found('harvard'), ['Predoctoral Research Assistant'], 'the university is searched');
+  assert.deepEqual(found('economics'), ['Predoctoral Research Assistant'], 'the department is searched');
+  assert.deepEqual(found('1 year'), ['Predoctoral Research Assistant'], 'the duration is searched');
+  assert.deepEqual(found('contoso'), ['Data Analyst'], 'the title, company and notes still match');
+  assert.deepEqual(found('predoc'), ['Predoctoral Research Assistant']);
+});
+

@@ -1,136 +1,149 @@
+/* AppTracker.AI: a sterile retro-corporate ledger. Three bands - the header, the
+   board strip and the filter toolbar - sit above the workspace, which is a sheet
+   in Table mode and two panes in Cards mode. 2px corners, one teal accent, and a
+   board colour carried by a 3px strip rather than a wash. */
+
 :root {
   --font: system-ui, "Segoe UI", sans-serif;
-  --space-1: 4px;
-  --space-2: 8px;
-  --space-3: 12px;
-  --space-4: 16px;
-  --space-6: 24px;
-  --radius: 6px;
+  --space-1: 2px;
+  --space-2: 6px;
+  --space-3: 10px;
+  --space-4: 14px;
+  --radius: 2px;
+  --band: 44px;
 }
 
-/* Dark mode (optional): obsidian surfaces with neon blue accents. */
+/* Dark mode (optional): the night shift - near-black sheets, pale mint ink, one teal accent. */
 :root[data-theme="dark"] {
-  --bg: #05070d;
-  --panel: #0a0f1c;
-  --text: #dbe7f5;
-  --muted: #8fa6c0;
-  --border: #1b2b45;
-  --accent: #00d4ff;
-  --accent-hover: #38bdf8;
-  --on-accent: #05070d;
-  --danger: #ff7a7a;
-  --link: #38bdf8;
-  --focus-ring: #00d4ff;
-  --glow: 0 0 0 1px rgba(0, 212, 255, 0.45), 0 0 12px rgba(0, 212, 255, 0.28);
-  --bg-image: radial-gradient(1100px 520px at 15% -10%, rgba(0, 212, 255, 0.07), transparent 62%);
+  --bg: #0b0e0d;
+  --panel: #121615;
+  --text: #dfe7e3;
+  --muted: #93a5a0;
+  --border: #2b3230;
+  /* The night shift carries one weight of rule: the hairline is the keyline. */
+  --hairline: #2b3230;
+  /* The accent is the light theme's teal (#1f5e5b) lifted to 60% lightness - on
+     this near-black sheet the light accent itself would read at 2.6:1. */
+  --accent: #7ab7aa;
+  --accent-hover: #96c8bd;
+  --on-accent: #06100e;
+  --danger: #e0645a;
+  --link: #7ab7aa;
+  --focus-ring: #7ab7aa;
+  --glow: 0 0 0 1px rgba(122, 183, 170, 0.5), 0 0 10px rgba(122, 183, 170, 0.25);
+  --bg-image: none;
 
-  --thead-bg: #0a0f1c;
-  --th-active-bg: #0b2137;
-  --cell-bg: #05070d;
-  --cell-hover-bg: #0a0f1c;
-  --new-alert-bg: #2a2209;
+  --thead-bg: #161b1a;
+  --th-active-bg: #1d2a27;
+  --cell-bg: #0b0e0d;
+  --cell-hover-bg: #141a19;
+  --new-alert-bg: #241f10;
 
-  --board: #c9b6ff;
-  --board-bg: #1a1433;
+  --board: #7ab7aa;
+  --board-bg: #10201d;
 
-  --stage-saved: #9fb3c8;
-  --stage-saved-bg: #131d2f;
-  --stage-applied: #38bdf8;
-  --stage-applied-bg: #0b2137;
-  --stage-interviewing: #fbbf24;
-  --stage-interviewing-bg: #2b2109;
-  --stage-offer: #34d399;
-  --stage-offer-bg: #05271d;
-  --stage-rejected: #ff7a7a;
-  --stage-rejected-bg: #2c1116;
+  --stage-saved: #9fb3ac;
+  --stage-saved-bg: #161b1a;
+  --stage-applied: #7ab7d6;
+  --stage-applied-bg: #0e1f2b;
+  --stage-interviewing: #e0b25a;
+  --stage-interviewing-bg: #241c0c;
+  --stage-offer: #6fc08a;
+  --stage-offer-bg: #0d2116;
+  --stage-rejected: #e0645a;
+  --stage-rejected-bg: #2a1412;
 
   /* Board-aware row tints. A board colours its row; without a board the source
-     decides - a bookmark is a plain sheet (white in light mode, this neutral
-     panel in the dark) and an alert pull a soft yellow. */
-  --tone-bookmark-bg: #0a0f1c;
-  --tone-bookmark: #94a3b8;
-  --tone-alert-bg: #2a2209;
-  --tone-alert: #fbbf24;
-  --tone-board-bg: #1a1433;
-  --tone-board: #c9b6ff;
-  --tone-linkedin-bg: #0c1c2e;
-  --tone-linkedin: #4da3ff;
-  --tone-jobright-bg: #0d1b2b;
-  --tone-jobright: #38bdf8;
-  --tone-realanalystjobs-bg: #08261a;
-  --tone-realanalystjobs: #34d399;
-  --tone-handshake-bg: #14142e;
-  --tone-handshake: #a5b4fc;
-  --tone-ziprecruiter-bg: #2a1116;
-  --tone-ziprecruiter: #ff7a7a;
-  --tone-migratemate-bg: #062622;
-  --tone-migratemate: #2dd4bf;
-  --tone-predoc-bg: #1b1330;
-  --tone-predoc: #c4b5fd;
-  --tone-university-bg: #2a1f0a;
-  --tone-university: #fbbf24;
+     decides - a bookmark is a plain sheet and an alert pull a dim amber one. */
+  --tone-bookmark-bg: #141a19;
+  --tone-bookmark: #8fa39d;
+  --tone-alert-bg: #241f10;
+  --tone-alert: #e0b25a;
+  --tone-board-bg: #10201d;
+  --tone-board: #7ab7aa;
+  --tone-linkedin-bg: #0e1f2b;
+  --tone-linkedin: #6aa9d8;
+  --tone-jobright-bg: #0d1c2e;
+  --tone-jobright: #7ab7d6;
+  --tone-realanalystjobs-bg: #0d2116;
+  --tone-realanalystjobs: #6fc08a;
+  --tone-handshake-bg: #171430;
+  --tone-handshake: #9d9be0;
+  --tone-ziprecruiter-bg: #2a1412;
+  --tone-ziprecruiter: #e0645a;
+  --tone-migratemate-bg: #0b2321;
+  --tone-migratemate: #5fc0b8;
+  --tone-predoc-bg: #1c1533;
+  --tone-predoc: #b49ce6;
+  --tone-university-bg: #221c0b;
+  --tone-university: #e0b25a;
 }
 
-/* Light mode (default): clerical spreadsheet palette — white sheets, slate ink,
-   cool grey gridlines and Excel-green accents. */
+/* Light mode (default): pale paper, black keylines, one teal accent. The ledger
+   is built on four values - #f4f6f4 canvas, #1f5e5b accent, #b91c1c alert red,
+   #c8d1cc hairline. */
 :root[data-theme="light"] {
-  --bg: #f3f6f4;
+  --bg: #f4f6f4;
   --panel: #ffffff;
-  --text: #0f172a;
-  --muted: #475569;
-  --border: #d0d7de;
-  --accent: #1d6f42;
-  --accent-hover: #175c36;
+  --text: #111111;
+  --muted: #5a5f66;
+  --border: #111111;
+  /* A control keeps its black keyline; the rules that divide the bands, the rows
+     and the columns are hairlines instead. */
+  --hairline: #c8d1cc;
+  --accent: #1f5e5b;
+  --accent-hover: #164644;
   --on-accent: #ffffff;
-  --danger: #b42318;
-  --link: #1d6f42;
-  --focus-ring: #1f2937;
-  --glow: 0 0 0 1px rgba(29, 111, 66, 0.45), 0 0 0 3px rgba(29, 111, 66, 0.18);
-  --bg-image: linear-gradient(180deg, #f7faf8 0%, #eef2ef 100%);
+  /* The one red: an unopened alert pull, an overdue date, a delete. */
+  --danger: #b91c1c;
+  --link: #1f5e5b;
+  --focus-ring: #111111;
+  --glow: 0 0 0 1px rgba(31, 94, 91, 0.55), 0 0 0 3px rgba(31, 94, 91, 0.16);
+  --bg-image: none;
 
-  --thead-bg: #e9f2ec;
-  --th-active-bg: #cfe6d8;
+  --thead-bg: #e8ece9;
+  --th-active-bg: #cfded8;
   --cell-bg: #ffffff;
-  --cell-hover-bg: #eef5f0;
-  --new-alert-bg: #fff6d6;
+  --cell-hover-bg: #eef2ef;
+  --new-alert-bg: #fdf6d8;
 
-  --board: #1d6f42;
-  --board-bg: #e3f2ea;
+  --board: #1f5e5b;
+  --board-bg: #dcebe6;
 
-  --stage-saved: #475569;
-  --stage-saved-bg: #eef2f6;
-  --stage-applied: #1d4ed8;
-  --stage-applied-bg: #e6edff;
-  --stage-interviewing: #9a3412;
-  --stage-interviewing-bg: #fdf1de;
-  --stage-offer: #1d6f42;
-  --stage-offer-bg: #e3f2ea;
-  --stage-rejected: #b42318;
-  --stage-rejected-bg: #fdecea;
+  --stage-saved: #4a5158;
+  --stage-saved-bg: #e9edeb;
+  --stage-applied: #14507d;
+  --stage-applied-bg: #e2ecf4;
+  --stage-interviewing: #8a5300;
+  --stage-interviewing-bg: #f7ecd6;
+  --stage-offer: #14663a;
+  --stage-offer-bg: #dff0e4;
+  --stage-rejected: #a4261d;
+  --stage-rejected-bg: #f8e4e1;
 
-  /* Board-aware row tints: soft pastel sheets that keep the slate ink readable. */
+  /* Board-aware row tints: pale sheets that keep the ink readable, each its own colour. */
   --tone-bookmark-bg: #ffffff;
-  --tone-bookmark: #64748b;
-  --tone-alert-bg: #fff6d6;
-  --tone-alert: #b45309;
-  --tone-board-bg: #e3f2ea;
-  --tone-board: #1d6f42;
-  --tone-linkedin-bg: #e8f1fb;
-  --tone-linkedin: #0a66c2;
-  --tone-jobright-bg: #e6f2ff;
-  --tone-jobright: #1d4ed8;
-  --tone-realanalystjobs-bg: #e7f6ee;
-  --tone-realanalystjobs: #1d6f42;
-  --tone-handshake-bg: #eef0ff;
-  --tone-handshake: #4338ca;
-  --tone-ziprecruiter-bg: #fdeef0;
-  --tone-ziprecruiter: #b42318;
-  --tone-migratemate-bg: #e6f7f6;
-  --tone-migratemate: #0f766e;
-  --tone-predoc-bg: #f3ecff;
-  --tone-predoc: #6d28d9;
-  --tone-university-bg: #fdf3e3;
-  --tone-university: #9a5b0b;
+  --tone-bookmark: #5a5f66;
+  --tone-alert-bg: #fdf6d8;
+  --tone-alert: #8a5300;
+  --tone-board-bg: #dcebe6;
+  --tone-board: #1f5e5b;
+  --tone-linkedin-bg: #e2ecf4;
+  --tone-linkedin: #14507d;
+  --tone-jobright-bg: #e4eefb;
+  --tone-jobright: #1b4fa8;
+  --tone-realanalystjobs-bg: #e3f0e5;
+  --tone-realanalystjobs: #14663a;
+  --tone-handshake-bg: #e9e9f6;
+  --tone-handshake: #40357f;
+  --tone-ziprecruiter-bg: #f8e6e8;
+  --tone-ziprecruiter: #a4261d;
+  --tone-migratemate-bg: #e0f0ef;
+  --tone-migratemate: #0c5f63;
+  --tone-predoc-bg: #ece6f7;
+  --tone-predoc: #5a2e8a;
+  --tone-university-bg: #f7ecd6;
+  --tone-university: #7a5a06;
 }
 
 * {
@@ -144,8 +157,8 @@
 body {
   margin: 0;
   font-family: var(--font);
-  font-size: 15px;
-  line-height: 1.45;
+  font-size: 13px;
+  line-height: 1.4;
   color: var(--text);
   background-color: var(--bg);
   background-image: var(--bg-image);
@@ -154,29 +167,48 @@ body {
 
 :focus-visible {
   outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
+  outline-offset: 1px;
   box-shadow: var(--glow);
 }
 
+/* Band 1: the header. Sticky, so the ledger keeps its masthead while the sheet
+   scrolls, and every secondary action stays in the ☰ Menu drawer behind it. */
 .app-header {
+  position: sticky;
+  top: 0;
+  z-index: 40;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-3);
-  padding: var(--space-3) var(--space-4);
-  border-bottom: 1px solid var(--border);
+  min-height: var(--band);
+  padding: var(--space-2) var(--space-4);
+  border-bottom: 2px solid var(--border);
   background: var(--panel);
 }
 
 .app-header h1 {
   margin: 0;
-  font-size: 18px;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  white-space: nowrap;
 }
 
 .last-import {
   margin: 0;
+  flex: 1 1 120px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--muted);
-  font-size: 13px;
+  font-size: 12px;
+}
+
+.last-import.error {
+  color: var(--danger);
 }
 
 .menu-toggle[aria-expanded="true"],
@@ -185,16 +217,17 @@ body {
   box-shadow: var(--glow);
 }
 
-/* The ☰ Menu drawer: one wrapped row under the title holding every secondary
-   action, so the header itself stays to Add job, Menu and the last-import line. */
+/* The ☰ Menu drawer: one wrapped row under the masthead holding every secondary
+   action, so the header itself stays to the title, + Add job, ☰ Menu and the
+   last-import line. */
 .menu-drawer {
   display: flex;
   flex: 1 1 100%;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
-  padding-top: var(--space-3);
-  border-top: 1px solid var(--border);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--hairline);
 }
 
 .theme-toggle {
@@ -210,20 +243,196 @@ body {
   box-shadow: var(--glow);
 }
 
-.last-import.error {
-  color: var(--danger);
+/* Band 2: the board strip. One line of chips, so a board reads as a filter and
+   never as a second list. */
+.boards {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 34px;
+  padding: var(--space-2) var(--space-4);
+  border-bottom: 1px solid var(--hairline);
+  background: var(--panel);
+  overflow-x: auto;
 }
 
+.boards-title {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.boards-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: nowrap;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.board-row {
+  display: flex;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.board-item {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: 240px;
+  padding: 1px var(--space-2);
+  font: inherit;
+  font-size: 12px;
+  color: var(--muted);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.board-item:hover {
+  background: var(--board-bg);
+  color: var(--board);
+}
+
+.board-item[aria-current="true"] {
+  border-color: var(--board);
+  background: var(--board-bg);
+  color: var(--board);
+  box-shadow: var(--glow);
+}
+
+.board-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.board-count {
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+.board-item[aria-current="true"] .board-count {
+  color: var(--board);
+}
+
+/* Band 3: the toolbar. The view buttons keep their own end of the row and the
+   filters scroll sideways inside theirs, so the page itself never grows wide. */
+.toolbar {
+  display: flex;
+  flex-direction: column;
+  border-bottom: 1px solid var(--hairline);
+  background: var(--panel);
+}
+
+.toolbar-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 38px;
+  min-width: 0;
+  padding: var(--space-1) var(--space-4);
+}
+
+.view-bar {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: var(--space-1);
+  flex: 0 0 auto;
+}
+
+.filters {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  overflow-x: auto;
+  padding: var(--space-1) var(--space-4);
+  border-top: 1px solid var(--hairline);
+}
+
+/* The filters behind "More filters": its own wrapped row under the compact one. */
+.filters-more {
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  overflow-x: visible;
+  padding: var(--space-2) var(--space-4);
+  border-top: 1px solid var(--hairline);
+  background: var(--panel);
+}
+
+.banner {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin: 0;
+  padding: var(--space-2) var(--space-4);
+  border-bottom: 1px solid var(--hairline);
+  border-left: 3px solid var(--accent);
+  background: var(--panel);
+}
+
+.banner.error {
+  border-left-color: var(--danger);
+}
+
+.banner-text {
+  margin: 0;
+}
+
+.banner-action {
+  padding: 0;
+  font: inherit;
+  color: var(--accent);
+  background: none;
+  border: 0;
+  text-decoration: underline;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.banner-action:hover {
+  text-decoration: none;
+}
+
+.banner-close {
+  margin-left: auto;
+  padding: 0 var(--space-1);
+  font: inherit;
+  font-size: 15px;
+  line-height: 1;
+  color: var(--muted);
+  background: none;
+  border: 0;
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+.banner-close:hover {
+  background: var(--bg);
+}
+
+/* The workspace: Cards mode keeps the master-detail split, Table mode gives the
+   whole row to the sheet. */
 .layout {
   display: grid;
-  grid-template-columns: minmax(240px, var(--split-list, 34fr)) 12px minmax(0, var(--split-detail, 66fr));
-  gap: var(--space-4);
+  grid-template-columns: minmax(240px, var(--split-list, 34fr)) 10px minmax(0, var(--split-detail, 66fr));
+  gap: var(--space-3);
   align-items: start;
-  padding: var(--space-4);
+  padding: var(--space-3) var(--space-4);
 }
 
-/* Table mode takes the whole workspace: the list and its table span the row and
-   the detail pane only appears as a slide-over inspector when it is opened. */
 .layout[data-view="table"] {
   grid-template-columns: minmax(0, 1fr);
 }
@@ -239,19 +448,19 @@ body {
 .splitter::before {
   content: "";
   position: absolute;
-  top: 8px;
-  bottom: 8px;
+  top: 6px;
+  bottom: 6px;
   left: 50%;
-  width: 3px;
+  width: 1px;
   transform: translateX(-50%);
-  border-radius: 999px;
-  background: var(--border);
+  background: var(--hairline);
   transition: background-color 120ms ease;
 }
 
 .splitter:hover::before,
 .splitter:focus-visible::before,
 .splitter.is-dragging::before {
+  width: 3px;
   background: var(--accent);
 }
 
@@ -264,6 +473,8 @@ body.is-resizing {
   display: none;
 }
 
+/* The Table-mode inspector slides over the sheet from the right; it sits above
+   the sticky header so the sheet is never half covered by two layers. */
 .layout[data-view="table"] .detail-pane {
   position: fixed;
   top: 0;
@@ -271,10 +482,10 @@ body.is-resizing {
   bottom: 0;
   width: min(520px, 94vw);
   overflow-y: auto;
-  z-index: 30;
+  z-index: 50;
   border-width: 0 0 0 1px;
   border-radius: 0;
-  box-shadow: -14px 0 32px rgba(15, 23, 42, 0.22);
+  box-shadow: -12px 0 0 rgba(17, 17, 17, 0.08);
 }
 
 .layout[data-view="table"] .detail-pane.is-collapsed {
@@ -288,12 +499,14 @@ body.is-resizing {
   gap: var(--space-2);
   margin-bottom: var(--space-3);
   padding-bottom: var(--space-2);
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--hairline);
 }
 
 .inspector-title {
-  font-size: 13px;
+  font-size: 11px;
   font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
   color: var(--muted);
 }
 
@@ -334,528 +547,14 @@ body.is-resizing {
   color: var(--muted);
 }
 
-/* One compact row: Search keeps the stretch and the rest of the controls size
-   to themselves; the row scrolls sideways instead of stacking into two lines. */
-.filters {
-  display: flex;
-  flex-wrap: nowrap;
-  align-items: center;
-  gap: var(--space-2);
-  margin-bottom: var(--space-2);
-  overflow-x: auto;
-  padding-bottom: 2px;
-}
-
-.search {
-  flex: 1 1 200px;
-  min-width: 140px;
-}
-
-.filter-label {
-  color: var(--muted);
-  font-size: 13px;
-}
-
-.filter-check,
-.column-toggle,
-.check-label {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  color: var(--muted);
-  font-size: 13px;
-}
-
-.filter-check input,
-.column-toggle input,
-.check-label input {
-  width: auto;
-}
-
-input,
-select,
-textarea {
-  font: inherit;
-  color: var(--text);
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: var(--space-1) var(--space-2);
-  width: 100%;
-  min-width: 0;
-}
-
-textarea {
-  resize: vertical;
-}
-
-.search {
-  width: auto;
-}
-
-.filters select,
-.filters .location-filter {
-  width: auto;
-  flex: 0 0 auto;
-}
-
-.filters .location-filter {
-  flex: 0 1 180px;
-  min-width: 130px;
-}
-
-/* The filters behind "More filters": its own wrapped row under the compact one. */
-.filters-more {
-  flex-wrap: wrap;
-  overflow-x: visible;
-  padding: var(--space-2);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--panel);
-}
-
-@media (max-width: 899px) {
-  .filters {
-    flex-wrap: wrap;
-    overflow-x: visible;
-  }
-
-  .filters .search {
-    flex: 1 1 100%;
-  }
-}
-
-.boards {
-  margin-bottom: var(--space-3);
-  padding: var(--space-3);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--panel);
-}
-
-.boards-title {
-  margin: 0 0 var(--space-2);
-  color: var(--muted);
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.boards-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-}
-
-.board-row {
-  display: flex;
-  min-width: 0;
-  max-width: 100%;
-}
-
-.board-item {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  max-width: 100%;
-  padding: var(--space-1) var(--space-2);
-  font: inherit;
-  font-size: 13px;
-  color: var(--text);
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  cursor: pointer;
-  transition: background-color 120ms ease;
-}
-
-.board-item:hover {
-  background: var(--board-bg);
-}
-
-.board-item[aria-current="true"] {
-  border-color: var(--board);
-  background: var(--board-bg);
-  color: var(--board);
-  box-shadow: var(--glow);
-}
-
-.board-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.board-count {
-  font-variant-numeric: tabular-nums;
-  color: var(--muted);
-}
-
-.board-item[aria-current="true"] .board-count {
-  color: var(--board);
-}
-
-.jobs {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-
-/* A card is the row button plus its own ✕, side by side. */
-.job-row {
-  display: flex;
-  align-items: stretch;
-  gap: var(--space-1);
-}
-
-.job-row button.row {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  flex: 1 1 0;
-  width: auto;
-  min-width: 0;
-  text-align: left;
-  font: inherit;
-  color: inherit;
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-left: 4px solid transparent;
-  border-radius: var(--radius);
-  padding: var(--space-3);
-  cursor: pointer;
-  transition: background-color 120ms ease;
-}
-
-.job-row button.row:hover {
-  background: var(--panel);
-}
-
-/* Board-aware tints: a board always colours its card; without a board the source
-   decides - a Brave bookmark is a plain sheet, an alert pull a soft yellow. The
-   selected and new-alert rules below stay last so they still win. */
-.job-row[data-tone="bookmark"] button.row { background: var(--tone-bookmark-bg); border-left-color: var(--tone-bookmark); }
-.job-row[data-tone="alert"] button.row { background: var(--tone-alert-bg); border-left-color: var(--tone-alert); }
-.job-row[data-tone="board"] button.row { background: var(--tone-board-bg); border-left-color: var(--tone-board); }
-.job-row[data-tone="linkedin"] button.row { background: var(--tone-linkedin-bg); border-left-color: var(--tone-linkedin); }
-.job-row[data-tone="jobright"] button.row { background: var(--tone-jobright-bg); border-left-color: var(--tone-jobright); }
-.job-row[data-tone="realanalystjobs"] button.row { background: var(--tone-realanalystjobs-bg); border-left-color: var(--tone-realanalystjobs); }
-.job-row[data-tone="handshake"] button.row { background: var(--tone-handshake-bg); border-left-color: var(--tone-handshake); }
-.job-row[data-tone="ziprecruiter"] button.row { background: var(--tone-ziprecruiter-bg); border-left-color: var(--tone-ziprecruiter); }
-.job-row[data-tone="migratemate"] button.row { background: var(--tone-migratemate-bg); border-left-color: var(--tone-migratemate); }
-.job-row[data-tone="predoc"] button.row { background: var(--tone-predoc-bg); border-left-color: var(--tone-predoc); }
-.job-row[data-tone="university"] button.row { background: var(--tone-university-bg); border-left-color: var(--tone-university); }
-
-.job-row button.row[aria-current="true"] {
-  background: var(--panel);
-  border-left-color: var(--accent);
-  box-shadow: var(--glow);
-}
-
-/* A job that arrived from a job-alert email and has not been inspected yet: the
-   board tint stays (a board always colours its row), and the accent edge plus
-   the New alert badge say it is new. */
-.job-row.is-new-alert button.row {
-  border-left-color: var(--accent);
-}
-
-/* The compact ✕ beside a card: the row height, quiet until hovered. */
-.row-delete {
-  flex: 0 0 auto;
-  width: 34px;
-  font: inherit;
-  font-size: 13px;
-  line-height: 1;
-  color: var(--muted);
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  cursor: pointer;
-  transition: color 120ms ease, border-color 120ms ease;
-}
-
-.row-delete:hover,
-.row-delete:focus-visible {
-  color: var(--danger);
-  border-color: var(--danger);
-}
-
-.row-title {
-  font-weight: 600;
-}
-
-.row-line2,
-.row-line3 {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-  font-size: 13px;
-  color: var(--muted);
-}
-
-.row-next.overdue {
-  color: var(--danger);
-}
-
-.badge {
-  display: inline-block;
-  font-size: 12px;
-  line-height: 1.5;
-  padding: 0 var(--space-2);
-  border-radius: var(--radius);
-  border: 1px solid var(--border);
-  background: var(--stage-saved-bg);
-  color: var(--stage-saved);
-}
-
-.badge-saved { background: var(--stage-saved-bg); color: var(--stage-saved); }
-.badge-applied { background: var(--stage-applied-bg); color: var(--stage-applied); }
-.badge-interviewing { background: var(--stage-interviewing-bg); color: var(--stage-interviewing); }
-.badge-offer { background: var(--stage-offer-bg); color: var(--stage-offer); }
-.badge-rejected { background: var(--stage-rejected-bg); color: var(--stage-rejected); }
-.badge-board { background: var(--board-bg); color: var(--board); border-color: var(--board); }
-.badge-new-alert { background: var(--new-alert-bg); color: var(--text); border-color: var(--accent); }
-
-/* Deadline pills: same ink/surface pairs the stage badges already pass contrast with. */
-.badge-deadline-expired { background: var(--stage-rejected-bg); color: var(--stage-rejected); border-color: var(--stage-rejected); }
-.badge-deadline-today { background: var(--stage-interviewing-bg); color: var(--stage-interviewing); border-color: var(--stage-interviewing); }
-.badge-deadline-soon { background: var(--stage-interviewing-bg); color: var(--stage-interviewing); }
-.badge-deadline-upcoming { background: var(--stage-offer-bg); color: var(--stage-offer); }
-
-.deadline-value {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.button {
-  font: inherit;
-  padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--bg);
-  color: var(--text);
-  cursor: pointer;
-  transition: background-color 120ms ease;
-}
-
-.button:hover:not(:disabled) {
-  background: var(--panel);
-}
-
-.button.primary {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--on-accent);
-  box-shadow: var(--glow);
-}
-
-.button.primary:hover:not(:disabled) {
-  background: var(--accent-hover);
-  border-color: var(--accent-hover);
-}
-
-.button.danger {
-  color: var(--danger);
-  border-color: var(--danger);
-}
-
-.button:disabled {
-  opacity: 0.65;
-  cursor: default;
-}
-
-.banner {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  margin: var(--space-3) var(--space-4) 0;
-  padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--border);
-  border-left: 4px solid var(--accent);
-  border-radius: var(--radius);
-  background: var(--panel);
-}
-
-.banner.error {
-  border-left-color: var(--danger);
-}
-
-.banner-text {
-  margin: 0;
-}
-
-.banner-action {
-  padding: 0;
-  font: inherit;
-  color: var(--accent);
-  background: none;
-  border: 0;
-  text-decoration: underline;
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.banner-action:hover {
-  text-decoration: none;
-}
-
-.banner-close {
-  margin-left: auto;
-  padding: 0 var(--space-1);
-  font: inherit;
-  font-size: 18px;
-  line-height: 1;
-  color: var(--muted);
-  background: none;
-  border: 0;
-  border-radius: var(--radius);
-  cursor: pointer;
-}
-
-.banner-close:hover {
-  background: var(--bg);
-}
-
-.detail-title {
-  margin: 0 0 var(--space-4);
-  font-size: 20px;
-  overflow-wrap: anywhere;
-}
-
-.detail-fields {
-  display: grid;
-  grid-template-columns: 140px minmax(0, 1fr);
-  gap: var(--space-2) var(--space-3);
-  align-items: start;
-  margin: 0 0 var(--space-4);
-}
-
-.detail-fields dt {
-  color: var(--muted);
-  font-size: 13px;
-  padding-top: 2px;
-}
-
-.detail-fields dt.overdue {
-  color: var(--danger);
-}
-
-.detail-fields dd {
-  margin: 0;
-  min-width: 0;
-  overflow-wrap: anywhere;
-  white-space: pre-wrap;
-}
-
-.detail-fields dd select,
-.detail-fields dd input {
-  max-width: 320px;
-}
-
-.external-link {
-  color: var(--link);
-}
-
-.overdue-hint {
-  margin: var(--space-1) 0 0;
-  color: var(--danger);
-  font-size: 13px;
-  white-space: normal;
-}
-
-.detail-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.status-line {
-  color: var(--muted);
-  font-size: 13px;
-}
-
-.form-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-  gap: var(--space-3);
-}
-
-.field {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  min-width: 0;
-}
-
-.field-wide {
-  grid-column: 1 / -1;
-}
-
-.field label {
-  color: var(--muted);
-  font-size: 13px;
-}
-
-.field input.invalid {
-  border-color: var(--danger);
-}
-
-.field-error {
-  margin: 0;
-  color: var(--danger);
-  font-size: 13px;
-}
-
-.field-hint {
-  margin: 0;
-  color: var(--muted);
-  font-size: 13px;
-}
-
-.job-form .detail-actions {
-  margin-top: var(--space-4);
-}
-
-.empty {
-  padding: var(--space-4);
-  border: 1px dashed var(--border);
-  border-radius: var(--radius);
-  background: var(--panel);
-}
-
-.empty-title {
-  margin: 0 0 var(--space-2);
-  font-size: 17px;
-}
-
-.empty-body {
-  margin: 0;
-  color: var(--muted);
-}
-
-.view-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-  margin-bottom: var(--space-2);
-}
-
+/* Toolbar controls: the two view buttons, the Archive marker and the Columns
+   popover, all the same quiet rectangle until they are pressed. */
 .view-button[aria-pressed="true"] {
   border-color: var(--accent);
   box-shadow: var(--glow);
 }
 
-/* The Archive view names itself in the view bar, with its own way back, and the
+/* The Archive view names itself in the toolbar, with its own way back, and the
    list pane carries the rejected accent so it is never taken for the active list. */
 .archive-badge {
   background: var(--stage-rejected-bg);
@@ -888,18 +587,18 @@ textarea {
 /* The Columns popover: a two-column checklist that floats under its button. */
 .column-toggles {
   position: absolute;
-  top: calc(100% + 6px);
+  top: calc(100% + 4px);
   left: 0;
   z-index: 20;
   display: grid;
-  grid-template-columns: repeat(2, minmax(150px, max-content));
+  grid-template-columns: repeat(2, minmax(140px, max-content));
   gap: var(--space-1) var(--space-3);
-  min-width: 240px;
+  min-width: 220px;
   padding: var(--space-3);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--panel);
-  box-shadow: 0 18px 48px rgba(15, 23, 42, 0.32);
+  box-shadow: 0 8px 0 rgba(17, 17, 17, 0.14);
 }
 
 .columns-reset {
@@ -908,21 +607,452 @@ textarea {
   margin-top: var(--space-1);
 }
 
-#table-wrap {
-  overflow: auto;
-  max-height: calc(100vh - 240px);
-  min-height: 220px;
+.search {
+  flex: 1 1 180px;
+  min-width: 120px;
+  width: auto;
+}
+
+.filter-label {
+  color: var(--muted);
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.filter-check,
+.column-toggle,
+.check-label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.filter-check input,
+.column-toggle input,
+.check-label input {
+  width: auto;
+}
+
+input,
+select,
+textarea {
+  font: inherit;
+  color: var(--text);
+  background: var(--panel);
   border: 1px solid var(--border);
   border-radius: var(--radius);
+  padding: 1px var(--space-2);
+  width: 100%;
+  min-width: 0;
+}
+
+input:hover,
+select:hover {
+  border-color: var(--accent);
+}
+
+textarea {
+  resize: vertical;
+}
+
+.filters select,
+.filters .location-filter {
+  width: auto;
+  flex: 0 0 auto;
+}
+
+.filters .location-filter {
+  flex: 0 1 150px;
+  min-width: 110px;
+}
+
+@media (max-width: 899px) {
+  .toolbar-row {
+    flex-wrap: wrap;
+  }
+
+  .filters {
+    flex-wrap: wrap;
+    overflow-x: visible;
+  }
+
+  .filters .search {
+    flex: 1 1 100%;
+  }
+}
+
+/* The cards: one sheet per job, stacked flush, the board colour on its left edge. */
+.jobs {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+/* A card is the row button plus its own ✕, side by side. */
+.job-row {
+  display: flex;
+  align-items: stretch;
+  gap: var(--space-1);
+}
+
+.job-row button.row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  flex: 1 1 0;
+  width: auto;
+  min-width: 0;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  background: var(--cell-bg);
+  border: 1px solid var(--border);
+  border-left: 3px solid transparent;
+  border-radius: var(--radius);
+  padding: var(--space-2) var(--space-3);
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+
+.job-row button.row:hover {
+  background: var(--cell-hover-bg);
+}
+
+/* Board-aware tints: a board always colours its card; without a board the source
+   decides - a Brave bookmark is a plain sheet, an alert pull a dim amber one. The
+   selected and new-alert rules below stay last so they still win. */
+.job-row[data-tone="bookmark"] button.row { background: var(--tone-bookmark-bg); border-left-color: var(--tone-bookmark); }
+.job-row[data-tone="alert"] button.row { background: var(--tone-alert-bg); border-left-color: var(--tone-alert); }
+.job-row[data-tone="board"] button.row { background: var(--tone-board-bg); border-left-color: var(--tone-board); }
+.job-row[data-tone="linkedin"] button.row { background: var(--tone-linkedin-bg); border-left-color: var(--tone-linkedin); }
+.job-row[data-tone="jobright"] button.row { background: var(--tone-jobright-bg); border-left-color: var(--tone-jobright); }
+.job-row[data-tone="realanalystjobs"] button.row { background: var(--tone-realanalystjobs-bg); border-left-color: var(--tone-realanalystjobs); }
+.job-row[data-tone="handshake"] button.row { background: var(--tone-handshake-bg); border-left-color: var(--tone-handshake); }
+.job-row[data-tone="ziprecruiter"] button.row { background: var(--tone-ziprecruiter-bg); border-left-color: var(--tone-ziprecruiter); }
+.job-row[data-tone="migratemate"] button.row { background: var(--tone-migratemate-bg); border-left-color: var(--tone-migratemate); }
+.job-row[data-tone="predoc"] button.row { background: var(--tone-predoc-bg); border-left-color: var(--tone-predoc); }
+.job-row[data-tone="university"] button.row { background: var(--tone-university-bg); border-left-color: var(--tone-university); }
+
+.job-row button.row[aria-current="true"] {
+  background: var(--panel);
+  border-left-color: var(--accent);
+  box-shadow: var(--glow);
+}
+
+/* A job that arrived from a job-alert email and has not been inspected yet: the
+   board tint stays (a board always colours its row) and only the accent edge and
+   the dot beside the title say it is new. */
+.job-row.is-new-alert button.row {
+  border-left-color: var(--accent);
+}
+
+/* The compact ✕ beside a card: the row height, quiet until hovered. */
+.row-delete {
+  flex: 0 0 auto;
+  width: 26px;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1;
+  color: var(--muted);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  cursor: pointer;
+  transition: color 120ms ease, border-color 120ms ease;
+}
+
+.row-delete:hover,
+.row-delete:focus-visible {
+  color: var(--danger);
+  border-color: var(--danger);
+}
+
+.row-title {
+  font-weight: 700;
+}
+
+.row-line2,
+.row-line3 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* The academic line of a card: the PI-facing facts on one clipped line under
+   the badges, so a role bookmarked in a faculty folder reads at a glance. */
+.row-line-academic {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.row-next.overdue {
+  color: var(--danger);
+}
+
+/* The dot that marks a job pulled from a job-alert email and not opened yet. It
+   sits beside the Position in the sheet, where a badge would be a second column:
+   a shape rather than a word, so the row keeps its single line. It is the one
+   red on the ledger - #b91c1c on paper, #e0645a on the night shift. */
+.new-alert-dot {
+  display: inline-block;
+  flex: 0 0 auto;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--danger);
+}
+
+.badge {
+  display: inline-block;
+  font-size: 11px;
+  line-height: 1.5;
+  padding: 0 var(--space-1);
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--stage-saved-bg);
+  color: var(--stage-saved);
+  white-space: nowrap;
+}
+
+.badge-saved { background: var(--stage-saved-bg); color: var(--stage-saved); }
+.badge-applied { background: var(--stage-applied-bg); color: var(--stage-applied); }
+.badge-interviewing { background: var(--stage-interviewing-bg); color: var(--stage-interviewing); }
+.badge-offer { background: var(--stage-offer-bg); color: var(--stage-offer); }
+.badge-rejected { background: var(--stage-rejected-bg); color: var(--stage-rejected); }
+.badge-board { background: var(--board-bg); color: var(--board); border-color: var(--board); }
+.badge-new-alert { background: var(--new-alert-bg); color: var(--text); border-color: var(--accent); }
+
+/* Deadline pills: same ink/surface pairs the stage badges already pass contrast with. */
+.badge-deadline-expired { background: var(--stage-rejected-bg); color: var(--stage-rejected); border-color: var(--stage-rejected); }
+.badge-deadline-today { background: var(--stage-interviewing-bg); color: var(--stage-interviewing); border-color: var(--stage-interviewing); }
+.badge-deadline-soon { background: var(--stage-interviewing-bg); color: var(--stage-interviewing); }
+.badge-deadline-upcoming { background: var(--stage-offer-bg); color: var(--stage-offer); }
+
+.deadline-value {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* Buttons: the same 2px rectangle everywhere; the accent fills the primary one. */
+.button {
+  font: inherit;
+  font-size: 12px;
+  padding: 2px var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--panel);
+  color: var(--text);
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.button:hover:not(:disabled) {
   background: var(--bg);
+}
+
+.button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+  box-shadow: var(--glow);
+}
+
+.button.primary:hover:not(:disabled) {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+}
+
+.button.danger {
+  color: var(--danger);
+  border-color: var(--danger);
+}
+
+.button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+/* The icon-only controls in the sheet and the inspector: one glyph, its meaning
+   carried by aria-label and title. */
+.inspector-close {
+  padding: 1px var(--space-2);
+  font-size: 13px;
+  line-height: 1;
+  color: var(--muted);
+}
+
+.inspector-close:hover {
+  color: var(--danger);
+  border-color: var(--danger);
+}
+
+.detail-title {
+  margin: 0 0 var(--space-3);
+  font-size: 17px;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.detail-fields {
+  display: grid;
+  grid-template-columns: 130px minmax(0, 1fr);
+  gap: var(--space-2) var(--space-3);
+  align-items: start;
+  margin: 0 0 var(--space-4);
+  font-size: 12px;
+}
+
+.detail-fields dt {
+  color: var(--muted);
+  font-size: 12px;
+  padding-top: 2px;
+}
+
+.detail-fields dt.overdue {
+  color: var(--danger);
+}
+
+.detail-fields dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.detail-fields dd select,
+.detail-fields dd input {
+  max-width: 320px;
+}
+
+/* The academic block of the inspector: the PI-facing facts sit apart from the
+   job fields, under a hairline, so an academic role reads as one block. */
+.academic-fields {
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--hairline);
+}
+
+.external-link {
+  color: var(--link);
+}
+
+.overdue-hint {
+  margin: var(--space-1) 0 0;
+  color: var(--danger);
+  font-size: 12px;
+  white-space: normal;
+}
+
+.detail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.status-line {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: var(--space-3);
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.field-wide {
+  grid-column: 1 / -1;
+}
+
+.field label {
+  color: var(--muted);
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.field input.invalid {
+  border-color: var(--danger);
+}
+
+.field-error {
+  margin: 0;
+  color: var(--danger);
+  font-size: 12px;
+}
+
+.field-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.job-form .detail-actions {
+  margin-top: var(--space-4);
+}
+
+.empty {
+  padding: var(--space-4);
+  border: 1px solid var(--border);
+  background: var(--panel);
+}
+
+.empty-title {
+  margin: 0 0 var(--space-2);
+  font-size: 14px;
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+}
+
+.empty-body {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+/* The sheet. One row per job, one line per row, the headers stuck to the top and
+   the Position cell stuck to the left, so a wide column list scrolls inside its
+   own box instead of moving the page. */
+#table-wrap {
+  overflow: auto;
+  max-height: calc(100vh - 176px);
+  min-height: 220px;
+  border: 1px solid var(--border);
+  background: var(--cell-bg);
 }
 
 #jobs-table {
   border-collapse: separate;
   border-spacing: 0;
   table-layout: fixed;
+  min-width: 100%;
   width: 100%;
-  font-size: 13px;
+  font-size: 12px;
 }
 
 #jobs-table thead th {
@@ -930,9 +1060,9 @@ textarea {
   top: 0;
   z-index: 3;
   background: var(--thead-bg);
-  border-bottom: 1px solid var(--border);
-  border-right: 1px solid var(--border);
-  padding-right: 14px;
+  border-bottom: 1px solid var(--hairline);
+  border-right: 1px solid var(--hairline);
+  padding-right: 12px;
   white-space: nowrap;
   overflow: hidden;
 }
@@ -957,7 +1087,10 @@ textarea {
 }
 
 .th-label {
+  font-size: 10px;
   font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
 }
 
 #jobs-table thead th[aria-sort="ascending"],
@@ -971,9 +1104,9 @@ textarea {
   font-variant-numeric: tabular-nums;
   text-align: left;
   vertical-align: middle;
-  padding: var(--space-1) var(--space-2);
-  border-bottom: 1px solid var(--border);
-  border-right: 1px solid var(--border);
+  padding: 2px var(--space-2);
+  border-bottom: 1px solid var(--hairline);
+  border-right: 1px solid var(--hairline);
 }
 
 #jobs-table tbody td {
@@ -990,7 +1123,7 @@ textarea {
   background: var(--cell-bg);
 }
 
-/* The same board-aware tints as the cards, one row at a time. They sit before
+/* The same board-aware tints as the cards, one line at a time. They sit before
    the new-alert rule, which is the one thing allowed to overrule a board. */
 #jobs-table tbody tr[data-tone="bookmark"] td { background: var(--tone-bookmark-bg); }
 #jobs-table tbody tr[data-tone="alert"] td { background: var(--tone-alert-bg); }
@@ -1010,10 +1143,15 @@ textarea {
   z-index: 4;
 }
 
-/* The same cue in the sheet: the board tint stays and the Position cell carries
-   an accent edge, with the New alert badge its title holds. */
+#jobs-table thead th:last-child,
+#jobs-table tbody td:last-child {
+  border-right: 0;
+}
+
+/* The same cue in the sheet: the board tint stays and the Position cell carries a
+   thin accent edge from the accent dot its title holds. */
 #jobs-table tbody tr.is-new-alert td:first-child {
-  box-shadow: inset 4px 0 0 var(--accent);
+  box-shadow: inset 2px 0 0 var(--accent);
 }
 
 #jobs-table tbody tr:hover td {
@@ -1035,42 +1173,43 @@ textarea {
   min-width: 0;
 }
 
-.cell-inspect {
-  flex: 0 0 auto;
-  font: inherit;
-  font-size: 12px;
-  line-height: 1.5;
-  padding: 0 var(--space-1);
-  color: var(--muted);
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  cursor: pointer;
-}
-
-.cell-inspect:hover {
-  color: var(--accent);
-  border-color: var(--accent);
-}
-
-/* The ✕ in the Position cell: same size as Inspect, red only on hover. */
+.cell-inspect,
 .cell-delete {
   flex: 0 0 auto;
+  width: 16px;
+  padding: 0;
   font: inherit;
-  font-size: 12px;
-  line-height: 1.5;
-  padding: 0 var(--space-1);
+  font-size: 13px;
+  line-height: 1;
   color: var(--muted);
-  background: var(--bg);
-  border: 1px solid var(--border);
+  background: none;
+  border: 1px solid transparent;
   border-radius: var(--radius);
   cursor: pointer;
+  opacity: 0.55;
+  transition: opacity 120ms ease, color 120ms ease;
+}
+
+.cell-inspect:hover,
+.cell-inspect:focus-visible {
+  color: var(--accent);
+  border-color: var(--border);
+  opacity: 1;
 }
 
 .cell-delete:hover,
 .cell-delete:focus-visible {
   color: var(--danger);
   border-color: var(--danger);
+  opacity: 1;
+}
+
+/* The row actions stay faint until the row is hovered, so the sheet reads as text. */
+#jobs-table tbody tr:hover .cell-inspect,
+#jobs-table tbody tr:hover .cell-delete,
+#jobs-table tbody tr:focus-within .cell-inspect,
+#jobs-table tbody tr:focus-within .cell-delete {
+  opacity: 1;
 }
 
 #jobs-table .cell-select,
@@ -1078,8 +1217,8 @@ textarea {
   width: 100%;
   min-width: 0;
   max-width: 100%;
-  padding: 2px var(--space-1);
-  font-size: 13px;
+  padding: 1px var(--space-1);
+  font-size: 12px;
 }
 
 .cell-board {
@@ -1094,14 +1233,14 @@ textarea {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 2px;
+  gap: 1px;
   min-width: 0;
   max-width: 100%;
 }
 
 #jobs-table .cell-date {
-  padding: 1px var(--space-1);
-  font-size: 12px;
+  padding: 0 var(--space-1);
+  font-size: 11px;
 }
 
 .cell-note {
@@ -1109,12 +1248,12 @@ textarea {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 11px;
+  font-size: 10px;
   color: var(--muted);
 }
 
 .cell-date-wrap .badge {
-  font-size: 11px;
+  font-size: 10px;
 }
 
 .cell-board .cell-select {
@@ -1140,23 +1279,28 @@ textarea {
   text-overflow: ellipsis;
   white-space: nowrap;
   text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
 }
 
 .th-sort {
+  font-size: 10px;
   font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
 }
 
-/* The condition button on a header: quiet until a rule is active, then filled
-   so a narrowing condition is visible on the column it belongs to. */
+/* The condition button on a header: quiet until a rule is active, then filled so
+   a narrowing condition is visible on the column it belongs to. */
 .th-condition {
   flex: 0 0 auto;
   font: inherit;
-  font-size: 11px;
+  font-size: 9px;
   line-height: 1.4;
-  padding: 0 4px;
+  padding: 0 3px;
   color: var(--muted);
-  background: var(--bg);
-  border: 1px solid var(--border);
+  background: none;
+  border: 1px solid transparent;
   border-radius: var(--radius);
   cursor: pointer;
 }
@@ -1178,17 +1322,17 @@ textarea {
    header button, so the scroll box of the table never clips it. */
 .col-filter {
   position: fixed;
-  z-index: 30;
+  z-index: 60;
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
-  width: 240px;
+  width: 220px;
   max-width: calc(100vw - 16px);
   padding: var(--space-2);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--panel);
-  box-shadow: 0 18px 48px rgba(15, 23, 42, 0.32);
+  box-shadow: 0 6px 0 rgba(17, 17, 17, 0.16);
   white-space: normal;
   font-weight: 400;
   text-align: left;
@@ -1197,20 +1341,20 @@ textarea {
 .col-filter-row {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  font-size: 12px;
+  gap: 1px;
+  font-size: 11px;
   color: var(--muted);
 }
 
 .col-filter-row select,
 .col-filter-row input {
-  font-size: 13px;
+  font-size: 12px;
 }
 
 .col-filter-clear {
   align-self: flex-start;
-  padding: var(--space-1) var(--space-2);
-  font-size: 12px;
+  padding: 1px var(--space-2);
+  font-size: 11px;
 }
 
 .col-resizer {
@@ -1218,7 +1362,7 @@ textarea {
   top: 0;
   right: 0;
   bottom: 0;
-  width: 10px;
+  width: 8px;
   cursor: col-resize;
   touch-action: none;
   user-select: none;
@@ -1228,12 +1372,12 @@ textarea {
 .col-resizer::after {
   content: "";
   position: absolute;
-  top: 22%;
-  bottom: 22%;
+  top: 25%;
+  bottom: 25%;
   left: 50%;
   width: 1px;
   transform: translateX(-50%);
-  background: var(--border);
+  background: var(--hairline);
 }
 
 .col-resizer:hover::after,
@@ -1252,29 +1396,31 @@ textarea {
   background: var(--panel);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  box-shadow: 0 18px 48px rgba(15, 23, 42, 0.32);
+  box-shadow: 0 8px 0 rgba(17, 17, 17, 0.16);
 }
 
 .alerts-dialog::backdrop {
-  background: rgba(15, 23, 42, 0.45);
+  background: rgba(17, 17, 17, 0.55);
 }
 
 .alerts-title {
   margin: 0 0 var(--space-2);
-  font-size: 17px;
+  font-size: 15px;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
 }
 
 .alerts-hint {
   margin: 0 0 var(--space-3);
   color: var(--muted);
-  font-size: 13px;
+  font-size: 12px;
 }
 
 .alerts-text {
   display: block;
   margin: var(--space-1) 0 var(--space-3);
   font-family: var(--font);
-  font-size: 13px;
+  font-size: 12px;
   white-space: pre-wrap;
 }
 
@@ -1289,3 +1435,4 @@ textarea {
   justify-content: flex-end;
   gap: var(--space-2);
 }
+

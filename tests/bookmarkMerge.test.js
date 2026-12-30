@@ -5,10 +5,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readBraveSnapshot } from '../src/import/braveSnapshot.js';
-import { createJob, emptyData, listBoards, mergeBookmarks, updateJob } from '../public/storage.js';
+import {
+  createJob, emptyData, listBoards, listFolders, listJobs, mergeBookmarks, updateJob,
+} from '../public/storage.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const FIXTURE_PATH = path.join(HERE, 'fixtures', 'bookmarks.sample.json');
+const NBER_FIXTURE_PATH = path.join(HERE, 'fixtures', 'bookmarks.nber.sample.json');
 const FOLDER = 'Bookmarks bar/jobs';
 const NOW = '2026-01-02T03:04:05.000Z';
 
@@ -163,4 +166,126 @@ test('a snapshot with no items is an empty run, not an error', () => {
   });
   assert.equal(data.jobs.length, 0);
   assert.equal(run, data.lastImport);
+});
+
+/**
+ * Run the real read-only snapshot over a temp copy of the NBER fixture.
+ * @returns {ReturnType<typeof readBraveSnapshot>}
+ */
+function nberSnapshot() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jobtracker-nber-'));
+  try {
+    const bookmarksCopy = path.join(dir, 'Bookmarks');
+    fs.copyFileSync(NBER_FIXTURE_PATH, bookmarksCopy);
+    return readBraveSnapshot({ bookmarksPath: bookmarksCopy, folderPath: FOLDER }, NOW);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test('the NBER folder ingests beside the jobs folder with the facts its titles state', () => {
+  const data = emptyData();
+  const run = mergeBookmarks(data, nberSnapshot(), NOW);
+
+  assert.equal(run.status, 'succeeded');
+  assert.equal(run.found, 5, 'one bookmarked job plus four academic bookmarks');
+  assert.equal(run.inserted, 4);
+  assert.equal(run.skipped, 1, 'the javascript: bookmarklet is skipped');
+
+  const [job, predoc, assistant, application] = data.jobs;
+  assert.deepEqual(data.jobs.map((row) => row.sourceFolder), ['', 'NBER', 'NBER', 'NBER']);
+  assert.deepEqual(data.jobs.map((row) => row.sourceTag), ['', 'nber', 'nber', 'nber']);
+  assert.equal(job.title, 'Backend Engineer');
+  assert.equal(job.source, 'brave_bookmarks');
+  assert.deepEqual(job.pis, [], 'a job from the jobs folder is never read for PI facts');
+  assert.equal(job.department, '');
+
+  assert.deepEqual(predoc.pis, ['Jane Doe']);
+  assert.equal(predoc.department, 'Department of Economics');
+  assert.equal(predoc.university, 'Harvard University');
+  assert.equal(predoc.expectedStartDate, 'Summer 2026');
+  assert.equal(predoc.duration, '1 year');
+  assert.equal(predoc.extensionRange, 'Renewable');
+
+  assert.deepEqual(assistant.pis, []);
+  assert.equal(assistant.university, 'University of Chicago');
+  assert.equal(assistant.expectedStartDate, 'July 2026');
+  assert.equal(assistant.duration, '12 months');
+  assert.equal(assistant.extensionRange, 'With possibility of extension up to 1 additional year');
+
+  assert.equal(application.expectedStartDate, 'Fall 2026', 'a bookmark in a sub-folder is read like the rest');
+  assert.equal(application.duration, '2 years');
+  assert.equal(application.extensionRange, '', 'no extension is stated');
+
+  assert.deepEqual(listFolders(data), [{ folder: 'NBER', count: 3 }]);
+  assert.deepEqual(listJobs(data, { folder: 'nber' }).map((row) => row.sourceFolder), ['NBER', 'NBER', 'NBER']);
+  assert.equal(listJobs(data, { folder: 'nber' }).length, 3);
+});
+
+test('a tracked row is filled in from its NBER bookmark and keeps what it states itself', () => {
+  const data = emptyData();
+  const url = 'https://www.nber.org/job-openings/predoctoral-research-assistant';
+  const manual = createJob(data, { title: 'Predoc role', url, university: 'Yale University' }, NOW);
+
+  const run = mergeBookmarks(data, nberSnapshot(), NOW);
+  assert.equal(run.inserted, 3, 'the already tracked link is skipped');
+  assert.equal(run.skipped, 2);
+
+  const kept = data.jobs.find((job) => job.id === manual.id);
+  assert.equal(kept.title, 'Predoc role', 'the title the user typed wins');
+  assert.equal(kept.university, 'Yale University', 'a fact the row already states is never overwritten');
+  assert.equal(kept.sourceFolder, 'NBER', 'the empty folder is filled in');
+  assert.equal(kept.sourceTag, 'nber');
+  assert.deepEqual(kept.pis, ['Jane Doe']);
+  assert.equal(kept.department, 'Department of Economics');
+  assert.equal(kept.expectedStartDate, 'Summer 2026');
+  assert.equal(kept.updatedAt, NOW, 'an import never bumps updatedAt');
+
+  const before = JSON.parse(JSON.stringify(kept));
+  mergeBookmarks(data, nberSnapshot(), '2026-01-05T00:00:00.000Z');
+  assert.deepEqual(data.jobs.find((job) => job.id === manual.id), before, 'a second run changes nothing');
+});
+
+test('a bookmark outside the academic folder never has its title read for PI facts', () => {
+  const data = emptyData();
+  mergeBookmarks(data, {
+    items: [{
+      title: 'Research Assistant - Department of Economics - Harvard University',
+      url: 'https://acme.example/jobs/1',
+      bookmarkedAt: null,
+      board: '',
+      sourceFolder: '',
+      sourceTag: '',
+    }],
+    boards: [],
+  }, NOW);
+  const job = data.jobs[0];
+  assert.equal(job.sourceFolder, '');
+  assert.deepEqual(job.pis, []);
+  assert.equal(job.department, '');
+  assert.equal(job.university, '');
+});
+
+test('a snapshot built before the academic fields existed still fills them from the title', () => {
+  const data = emptyData();
+  const run = mergeBookmarks(data, {
+    items: [{
+      title: 'Predoc - Prof. Jane Doe - Department of Economics - Harvard University'
+        + ' (Summer 2026 start, 1 year, renewable)',
+      url: 'https://www.nber.org/job-openings/old-snapshot',
+      bookmarkedAt: null,
+      board: '',
+      sourceFolder: 'NBER',
+      sourceTag: 'nber',
+    }],
+    boards: [],
+  }, NOW);
+  assert.equal(run.inserted, 1);
+  const job = data.jobs[0];
+  assert.deepEqual(job.pis, ['Jane Doe']);
+  assert.equal(job.department, 'Department of Economics');
+  assert.equal(job.university, 'Harvard University');
+  assert.equal(job.expectedStartDate, 'Summer 2026');
+  assert.equal(job.duration, '1 year');
+  assert.equal(job.extensionRange, 'Renewable');
 });

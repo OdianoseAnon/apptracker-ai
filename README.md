@@ -105,13 +105,26 @@ active list, the board counts and the Stage filter leave it out until it is rest
 
 ## Backup, export and wipe
 
-All four live in the ☰ Menu drawer.
+All five live in the ☰ Menu drawer.
 
 - **Export JSON** downloads `jobtracker-YYYY-MM-DD.json`: every job, the whole stage history and the last
   import record. It has the same shape as the stored document, so it can be imported again or used as a
   seed file.
 - **Export CSV** downloads `jobtracker-YYYY-MM-DD.csv`: the list exactly as filtered and sorted on screen,
   with a UTF-8 byte-order mark and CRLF rows so Excel opens it with the right accents and line breaks.
+- **Export as PDF Table** downloads `academic-roles-YYYY-MM-DD.pdf`: the list exactly as filtered and sorted
+  on screen as one landscape US Letter table — `Role`, `PI(s)`, `Department`, `University`,
+  `Expected start`, `Duration`, `Extension`, `Status` and `Role link` — for a professor to scan or print. A
+  page break repeats the column header, every page carries `Page X of Y`, and an empty list still produces
+  one valid page that says nothing matched. The file is built in the browser by `src/domain/pdfReport.js`
+  (no PDF dependency): every cell is stripped of control characters, folded to printable ASCII, collapsed to
+  one line and cut to a sane length, then wrapped to its column's own line cap — three lines for `Role`,
+  `PI(s)`, `Department`, `University`, `Extension` and `Role link`, two for the rest — so a row grows taller
+  instead of dropping a second PI, and a cell that still runs long ends in an ellipsis at a word boundary.
+  Only an `http`/`https` role link is printed or turned into a clickable annotation — a `javascript:` or
+  `file:` link never reaches the file — and the link prints as its host and first path segment
+  (`www.nber.org/job-openings/...`), broken between path segments so a domain is never split, while the
+  annotation carries the whole URL.
 - **Import JSON** asks for a file and replaces what is in this browser with it (with a confirmation when
   jobs would be replaced). Rows are validated on the way in: rows with no id or no title are dropped, and
   so are duplicate ids and duplicate URLs.
@@ -146,10 +159,18 @@ there.
    Every job URL is matched against the board bookmarks — exact URL first, then the registrable host, then
    the board name inside the host or path — and the winning label becomes the job's `sourceBoard`. Jobs
    that cannot be matched stay unattributed instead of being guessed.
-7. **Report**: re-running an import never updates or deletes existing jobs — your stages, notes and dates
-   are never overwritten, `updatedAt` never moves, and the only field an import may still fill in is the
-   `sourceBoard` of a job that has none yet. The run is recorded as `lastImport`, so the header can show
-   `found = inserted + skipped` with the time of the run.
+7. **Academic roles**: the same parsed file is read for an `NBER` folder next to the jobs folder (same
+   parent, e.g. `Bookmarks bar/NBER`). A missing folder is not an error. Every bookmark below it is merged
+   like any other, with the folder it came from stored as `sourceFolder` / `sourceTag`, and its own title is
+   read for the PI-facing facts a reader scans for — `pis`, `department`, `university`,
+   `expectedStartDate`, `duration` and a possible `extensionRange` (`src/domain/academicFields.js`). A field
+   the words do not state stays empty; a bookmark outside the academic folder never has its title read for
+   these facts.
+8. **Report**: re-running an import never updates or deletes existing jobs — your stages, notes and dates
+   are never overwritten, `updatedAt` never moves, and the only fields an import may still fill in are the
+   `sourceBoard` of a job that has none yet, an empty `sourceFolder` and an academic field the row does not
+   state yet. The run is recorded as `lastImport`, so the header can show `found = inserted + skipped` with
+   the time of the run.
 
 ## Importing job-alert emails
 
@@ -372,7 +393,7 @@ closes it, and picking an action closes it again):
 |---|---|
 | Import from Brave | reads the bookmarks snapshot (see above) |
 | Pull Alerts | pulls the alerts feed, then Gmail when no feed is configured, and fills in the new rows from their posting pages |
-| Export JSON / Export CSV | the two downloads |
+| Export JSON / Export CSV / Export as PDF Table | the three downloads |
 | Import JSON | replaces the document from a backup file |
 | Archive | switches the list to the archived (Rejected) jobs and back |
 | Dark mode | the theme toggle |
@@ -405,6 +426,29 @@ to `Inspect`, so a single job can be removed without opening it. Both ask
 `Delete "<title>"? This cannot be undone.` (in the Archive: `… permanently? …`) and then remove the job and
 its stage events — the same path as the Delete button in the detail pane.
 
+## Academic roles (the NBER folder)
+
+A second kind of row lives in the same tracker: an academic RA / predoctoral posting bookmarked in Brave
+under `NBER`, beside the jobs folder. Nothing about it is separate — the rows share the table, the cards, the
+filters, the sorts and the exports.
+
+- **Where it comes from**: the Brave import reads the `NBER` folder next to the configured jobs folder in the
+  same pass as the `boards` folder. A user who keeps no such folder sees no change at all.
+- **What a row carries**: `sourceFolder` (`NBER`) and `sourceTag` (`nber`) — the folder the bookmark was
+  filed in — plus the PI-facing facts read off the bookmark's own title, and off the posting page when a page
+  is fetched: `pis` (a list of names, honorifics dropped, organisations and role words refused),
+  `department`, `university`, `expectedStartDate` (`Summer 2026`, `July 2026`), `duration` (`1 year`,
+  `12 months`) and `extensionRange` (`Renewable`, `With possibility of extension up to 1 additional year`).
+  An extension is only read when the text affirms one: `no extension` states nothing, so the cell stays
+  empty. A field the words do not state stays empty, so a later pass can still fill it in.
+- **Never overwritten**: a re-import fills only the fields a row is missing; a PI, a department, a start date
+  or a folder the row already holds always wins, and `updatedAt` never moves.
+- **Reading it**: the six academic columns (`PI(s)`, `Department`, `University`, `Start`, `Duration`,
+  `Extension`) and `Folder` sit after `Responsibilities`; they start hidden, so tick them in **Columns**. A
+  card prints one compact line under its title, the inspector shows a PI block, the search box looks in every
+  one of the fields, `Folder` in the filter bar narrows the list to one folder, and **Export as PDF Table**
+  prints the landscape sheet described above.
+
 ## Table view, filters and sorting
 
 Two buttons above the filter bar switch the list between **Cards** (the default) and **Table**; the choice
@@ -412,12 +456,13 @@ is kept in `localStorage` under `appTracker.view`.
 
 - **Table** draws one row per job with sticky headers and horizontal scrolling: `Position`, `Board`,
   `Job Link`, `Posted`, `Deadline`, `Salary`, `Location`, `Exp (yrs)`, `Contract`, `OPT/CPT`, `Sponsors`,
-  `Stage`, `Responsibilities`. Table mode takes the **whole workspace**: the list and the sheet span the full
-  width and the detail pane is hidden, so the cells get every pixel. `Stage`, `Board` (plus a `↗` link when
-  the job has a board link), `Posted` (`3d ago` / `Today`), `Deadline` (a date plus an `Expired`, `Due today`
-  or `Nd left` badge), `Contract` (`No` / `Yes` / `Yes (12m)`), `OPT/CPT`, `Sponsors`, `Salary` and
-  `Location` are edited **inside the table** (the two dates through a native date picker): every change is
-  written to browser storage straight away. The `Position`, `Board`, `Posted`, `Deadline`, `Salary` and
+  `Stage`, `Responsibilities`, then the academic columns `PI(s)`, `Department`, `University`, `Start`,
+  `Duration`, `Extension` and `Folder`. Table mode takes the **whole workspace**: the list and the sheet span
+  the full width and the detail pane is hidden, so the cells get every pixel. `Stage`, `Board` (plus a `↗`
+  link when the job has a board link), `Posted` (`3d ago` / `Today`), `Deadline` (a date plus an `Expired`,
+  `Due today` or `Nd left` badge), `Contract` (`No` / `Yes` / `Yes (12m)`), `OPT/CPT`, `Sponsors`, `Salary`
+  and `Location` are edited **inside the table** (the two dates through a native date picker): every change
+  is written to browser storage straight away. The `Position`, `Board`, `Posted`, `Deadline`, `Salary` and
   `Sponsors` headers sort the table, and the Sort select shows the same state. Long titles stay on one line
   with an ellipsis and a `title` tooltip.
 - **Inspect** (the small button on every `Position` cell, or a click on the title) slides the detail pane in
@@ -430,11 +475,12 @@ is kept in `localStorage` under `appTracker.view`.
 - **Columns** is a button beside the view buttons in table mode: it opens a popover with one checkbox per
   column and a `Show all` reset (Escape or a click outside closes it). The choice is kept in `localStorage`
   under `appTracker.hiddenColumns`; until that key is first written the table leaves out `Posted`,
-  `Deadline`, `Exp (yrs)`, `Contract` and `Responsibilities`, so a new table shows the eight columns that
-  matter at a glance and the rest stay one click away.
+  `Deadline`, `Exp (yrs)`, `Contract`, `Responsibilities` and the seven academic columns, so a new table
+  shows the eight columns that matter at a glance and the rest stay one click away.
 - **Column conditions**: every header carries a small `▾` button beside its label that opens a condition menu
   for that column. Text columns (`Position`, `Board`, `Job Link`, `Location`, `Contract`, `OPT/CPT`,
-  `Sponsors`, `Stage`, `Responsibilities`) offer `contains`, `equals`, `starts with`, `is empty` and
+  `Sponsors`, `Stage`, `Responsibilities`, `PI(s)`, `Department`, `University`, `Start`, `Duration`,
+  `Extension` and `Folder`) offer `contains`, `equals`, `starts with`, `is empty` and
   `is not empty`; `Salary` and `Exp (yrs)` offer `equals`, `is greater than`, `is less than`, `is at least`,
   `is at most` and the two empty rules; `Posted` and `Deadline` offer `is on`, `is before`, `is after` and the
   two empty rules. The value box follows the column: a text box for text, a number box for money and years
@@ -451,8 +497,8 @@ is kept in `localStorage` under `appTracker.view`.
 - **Panes**: in Cards mode a vertical splitter between the list and the detail pane trades width between them
   (drag it, or focus it and use `←` / `→`, `Home`, `End`); the ratio is kept in `localStorage` under
   `appTracker.splitRatio`.
-- **Filters** work in both views and combine. One compact row holds search, `Stage`, `Board`, `Location`,
-  `Salary`, `OPT/CPT` and the Sort select; **More filters** opens a second row with `Source` (`Email
+- **Filters** work in both views and combine. One compact row holds search, `Stage`, `Board`, `Folder`,
+  `Location`, `Salary`, `OPT/CPT` and the Sort select; **More filters** opens a second row with `Source` (`Email
   alerts`, `Brave bookmarks`, `Manual`), `Posted within` (`24h (≤1d)`, `3`, `7`, `14` or `30 days`),
   `Deadline` (`Upcoming only`, `Due in ≤7d`, `Has deadline`), `Sponsors` (`Confirmed / likely`, `Unknown`,
   `Unlikely`), `Has salary` and the `1-Yr Contract` toggle (contract roles whose length is 12 months), and
@@ -479,21 +525,27 @@ is kept in `localStorage` under `appTracker.view`.
   last in the two date sorts, and the date filters skip them.
 - **Job fields** carried per job: `postedOn` and `applicationDeadline` (`YYYY-MM-DD` or `null`),
   `minYearsExp`, `isContract`, `contractDurationMonths`, `optCptStatus` (`yes` / `no` / `unknown`),
-  `sponsorshipStatus` (`confirmed` / `likely` / `unknown` / `unlikely`), `sponsorEvidence` and
-  `responsibilities` — all editable in the form and validated in `storage.js`. `daysSince` and `daysUntil`
-  (in `src/domain/dates.js`) are the shared day counters behind the badges, filters and sorts.
+  `sponsorshipStatus` (`confirmed` / `likely` / `unknown` / `unlikely`), `sponsorEvidence`,
+  `responsibilities`, the academic fields `pis` (a list of names), `department`, `university`,
+  `expectedStartDate`, `duration` and `extensionRange`, and `sourceFolder` / `sourceTag` — all validated in
+  `storage.js`, and the academic fields plus the folder are also filled in from an import or a posting page
+  where they are still empty. `daysSince` and `daysUntil` (in `src/domain/dates.js`) are the shared day
+  counters behind the badges, filters and sorts.
 
 ## Theme
 
-The page opens in the **clerical light theme** (the default): `#f3f6f4` workspace, `#ffffff` sheets, `#d0d7de`
-gridlines, `#0f172a` ink, `#1d6f42` Excel-green accents and `#1f2937` focus rings, with tabular numerals in
-the table. The `Dark mode` button in the ☰ Menu drawer switches the neon-blue/black dark theme on and off
-(`aria-pressed` tracks the state). The choice is stored in `localStorage` under `appTracker.theme` and applied
-by a small inline script before the stylesheet loads, so a reload never flashes the wrong theme. Every colour
+The page opens in the **clerical light theme** (the default): a `#f4f6f4` canvas, `#ffffff` sheets, `#111111`
+ink, `#c8d1cc` hairlines between the bands, the rows and the columns, black `#111111` keylines on the controls,
+a `#1f5e5b` teal accent and a `#b91c1c` alert red, with tabular numerals in the table. The `Dark mode` button in
+the ☰ Menu drawer switches the night-shift dark theme on and off (`aria-pressed` tracks the state). The choice
+is stored in `localStorage` under `appTracker.theme` and applied by a small inline script before the stylesheet
+loads, so a reload never flashes the wrong theme. Every colour
 is a CSS custom property on `:root[data-theme="dark"]` or `:root[data-theme="light"]`, including the eleven
 board-aware row tints (`--tone-*`); nothing depends on the operating
-system setting, and no part of the theme touches the server or your jobs. Both palettes are guarded by a
-contrast test: every ink/surface pair in the light theme is at least 4.5:1.
+system setting, and no part of the theme touches the server or your jobs. Both palettes are guarded by
+`tests/theme.test.js`: every ink/surface pair in the light theme is at least 4.5:1, the structural rules must
+use `--hairline` while a control keeps its `--border` keyline, and on the night shift the accent lifts to
+`#7ab7aa` and the red to `#e0645a` so both still read on the `#0b0e0d` sheet.
 
 ## API
 
@@ -503,13 +555,13 @@ which reads the posting pages the browser hands it and keeps nothing:
 | Endpoint | Answer |
 |---|---|
 | `/api/health` | `{ "status": "ok", "version": "1.0.0" }` |
-| `/api/imports/brave` | `{ "snapshot": { items: [...], boards: [...] } }`, or `422` with the error envelope when the bookmarks file or folder is unusable |
+| `/api/imports/brave` | `{ "snapshot": { items: [...], boards: [...] } }`, or `422` with the error envelope when the bookmarks file or folder is unusable; an item from the `NBER` folder also carries `sourceFolder`, `sourceTag` and whatever academic facts its title states |
 | `/api/imports/gmail` | `{ "snapshot": { "source": "gmail", "messages": [...], "items": [...] } }` (the same item shape the alert parser produces), `501 GMAIL_NOT_CONFIGURED` while `GMAIL_USER` / `GMAIL_APP_PASSWORD` are unset, `422 GMAIL_AUTH_FAILED` (with `authRequired: true`) when Google rejects the login, or `422 IMPORT_FAILED` when the search or the connection fails |
 | `/api/imports/alerts-file` | `{ "snapshot": { "source": "alerts_url", "urlHost", "exportedAt", "messageCount", "sizeBytes", "feed" } }` when the Apps Script web app URL is configured (or `"source": "alerts_file"` with `"fileName"` for a local copy; `feed` is the raw `apptracker-alerts.json` text the browser parses), `501 ALERTS_FILE_NOT_CONFIGURED` while neither `JOBTRACKER_ALERTS_URL` nor `JOBTRACKER_ALERTS_FILE` is set, or `422 IMPORT_FAILED` when the feed is missing, unreachable, too large, not JSON or has no `messages` list |
-| `/api/imports/job-pages` (`POST`) | takes `{ "urls": ["https://example.com/job/1"] }`, at most `MAX_BATCH_URLS` (12) links, and answers `{ "results": [{ "url", "ok", "reason", "board", "salaryRange", "salaryMin", "salaryMax", "authorization" }] }`, one entry per link in the order it was sent; `400 VALIDATION_ERROR` (with `field: "urls"`) for a malformed body or a longer list. A page that answered 403, timed out or was not HTML comes back with `ok: false` and its reason, never as a failed request |
+| `/api/imports/job-pages` (`POST`) | takes `{ "urls": ["https://example.com/job/1"] }`, at most `MAX_BATCH_URLS` (12) links, and answers `{ "results": [{ "url", "ok", "reason", "board", "salaryRange", "salaryMin", "salaryMax", "authorization", "academic" }] }`, one entry per link in the order it was sent (`academic` holds only the PI-facing facts the page states, and `{}` when it states none); `400 VALIDATION_ERROR` (with `field: "urls"`) for a malformed body or a longer list. A page that answered 403, timed out or was not HTML comes back with `ok: false` and its reason, never as a failed request |
 
-Everything else is static: `/`, `/app.js`, `/storage.js`, `/styles.css`, `/seed.json`, and the nine rule
-modules `/src/domain/{boards,url,dates,stages,salary,usLocations,alertParser,emailMessage,columnFilters}.js`
+Everything else is static: `/`, `/app.js`, `/storage.js`, `/styles.css`, `/seed.json`, and the eleven rule
+modules `/src/domain/{boards,url,dates,stages,salary,usLocations,alertParser,emailMessage,columnFilters,academicFields,pdfReport}.js`
 that the browser imports and the Node tests import from `src/domain/` directly. Any other path, and any other
 `POST`, `PATCH` or `DELETE`, is a `404`.
 There is no `/api/jobs`: the page reads and writes its own storage.
@@ -521,15 +573,15 @@ src/main.js            entry point: config, listen, shutdown (no database, no st
 src/server.js          createServer({ config }) + the fixed list of files it will serve
 src/config.js          environment variables plus the optional, read-only .env file
 src/http/              router, error envelope, /api/health and the four /api/imports/* routes
-src/domain/            stages, errors, URL, date, salary, US locations, boards, column conditions, alert parser and .eml reader (shared with the browser)
+src/domain/            stages, errors, URL, date, salary, US locations, boards, column conditions, alert parser, .eml reader, academic fields and the PDF table builder (shared with the browser)
 src/import/            the read-only bookmarks reader, the read-only Gmail IMAP reader, the read-only alerts-feed reader and the read-only posting-page reader
 public/index.html      the page, its inline theme script, the header with the ☰ Menu drawer and the manual alert dialog
-public/app.js          the UI: rendering, events, imports (Brave, alerts, Gmail, alerts feed), export, wipe
-public/storage.js      the data layer: the document in localStorage, validation, filters, alert merge, seen ledger, CSV
+public/app.js          the UI: rendering, events, imports (Brave, alerts, Gmail, alerts feed), export (JSON, CSV, PDF), wipe
+public/storage.js      the data layer: the document in localStorage, validation, filters, alert merge, bookmark merge, seen ledger, CSV
 public/styles.css      both themes, the board tints, no framework, no build
 public/seed.json       the one-time import payload from the old database - delete when done
 .env.example           the optional configuration keys, with comments (copy to .env, which is git-ignored)
-tests/                 twenty-one node:test files and the synthetic bookmarks fixture
+tests/                 twenty-three node:test files and the synthetic bookmarks fixtures
 docs/apps-script/      Code.gs, the optional Google Apps Script bridge that writes apptracker-alerts.json to Drive and serves it as a JSON web app
 docs/                  the v1 specification and roadmap; docs/epic/ is superseded by the browser-storage pivot
 ```

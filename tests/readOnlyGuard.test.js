@@ -41,6 +41,7 @@ const SERVER_FILES = [
   'src/import/gmailImap.js',
   'src/import/jobPageIngest.js',
   'src/domain/alertParser.js',
+  'src/domain/academicFields.js',
   'src/domain/boards.js',
   'src/domain/columnFilters.js',
   'src/domain/dates.js',
@@ -157,6 +158,7 @@ test('no browser file and no served module ever mentions the Gmail credentials',
   for (const relative of [
     'public/app.js', 'public/storage.js', 'public/index.html', 'public/styles.css',
     'src/domain/alertParser.js', 'src/domain/emailMessage.js',
+    'src/domain/academicFields.js', 'src/domain/pdfReport.js',
   ]) {
     const source = fs.readFileSync(path.join(REPO_ROOT, relative), 'utf8');
     for (const token of ['GMAIL_USER', 'GMAIL_APP_PASSWORD', '.env']) {

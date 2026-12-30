@@ -112,11 +112,12 @@ test('looksLikeProse rejects fragments, links and cookie banners', () => {
 
 test('parseJobPageText returns the salary facts and the sentences', () => {
   const facts = parseJobPageText('Salary: $120,000 - $150,000 per year. We sponsor H-1B visas for this role.');
-  assert.deepEqual(Object.keys(facts).sort(), ['authorization', 'salaryMax', 'salaryMin', 'salaryRange']);
+  assert.deepEqual(Object.keys(facts).sort(), ['academic', 'authorization', 'salaryMax', 'salaryMin', 'salaryRange']);
   assert.equal(facts.salaryRange, '$120K–$150K');
   assert.equal(facts.salaryMin, 120000);
   assert.equal(facts.salaryMax, 150000);
   assert.deepEqual(facts.authorization, ['We sponsor H-1B visas for this role.']);
+  assert.deepEqual(facts.academic, {}, 'a page that names no PI-facing fact adds no academic field');
   assert.equal(JSON.stringify(facts).includes('120,000'), false, 'no raw figure and no page text is carried out');
 });
 
@@ -140,7 +141,7 @@ test('ingestJobPage fetches once, keeps the facts and hands back no HTML', async
   assert.equal(result.authorization.length, 2);
   assert.deepEqual(
     Object.keys(result).sort(),
-    ['authorization', 'board', 'ok', 'reason', 'salaryMax', 'salaryMin', 'salaryRange', 'url'],
+    ['academic', 'authorization', 'board', 'ok', 'reason', 'salaryMax', 'salaryMin', 'salaryRange', 'url'],
   );
   assert.equal(JSON.stringify(result).includes('<'), false, 'no markup leaves the function');
   assert.equal('html' in result, false);

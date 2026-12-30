@@ -37,6 +37,17 @@ import {
   presetBoardLabel,
 } from '../src/domain/boards.js';
 import { annualSalaryOf, SALARY_RANGES, salaryRangeOf, salaryRangeIncludes } from '../src/domain/salary.js';
+import {
+  ACADEMIC_COLUMNS,
+  MAX_ACADEMIC_TEXT,
+  academicValuesOf,
+  emptyAcademicFields,
+  normalizePiList,
+  normalizeSourceFolder,
+  parseAcademicFields,
+  singleLine,
+  sourceTagOf,
+} from '../src/domain/academicFields.js';
 import { matchesLocationFilter } from '../src/domain/usLocations.js';
 
 export { OPT_CPT_LABELS, PRESET_BOARDS, SALARY_RANGES, SPONSORSHIP_LABELS, STAGES };
@@ -77,6 +88,8 @@ export const TABLE_COLUMNS = Object.freeze([
   Object.freeze({ id: 'sponsors', label: 'Sponsors' }),
   Object.freeze({ id: 'stage', label: 'Stage' }),
   Object.freeze({ id: 'responsibilities', label: 'Responsibilities' }),
+  ...ACADEMIC_COLUMNS,
+  Object.freeze({ id: 'folder', label: 'Folder' }),
 ]);
 
 const SOURCES = Object.freeze(['manual', 'brave_bookmarks', 'email_alert']);
@@ -90,12 +103,18 @@ export const SOURCE_LABELS = Object.freeze({
 const UNTITLED_JOB = 'Untitled job';
 const TEXT_FIELDS = Object.freeze(['company', 'location', 'salary', 'notes']);
 const DATE_FIELDS = Object.freeze(['appliedOn', 'nextActionOn', 'postedOn', 'applicationDeadline']);
+/** The academic fields a record keeps as one line of text; `pis` is a list. */
+const ACADEMIC_TEXT_FIELDS = Object.freeze([
+  'department', 'university', 'expectedStartDate', 'duration', 'extensionRange',
+]);
 const JOB_FIELDS = Object.freeze([
   'title', 'company', 'url', 'stage', 'location', 'salary', 'notes', 'appliedOn', 'nextActionOn',
   'postedOn', 'applicationDeadline',
   'sourceBoard', 'sourceBoardUrl', 'sourceBoardManual',
   'minYearsExp', 'isContract', 'contractDurationMonths', 'optCptStatus', 'sponsorEvidence',
   'sponsorshipStatus', 'responsibilities',
+  'sourceFolder', 'sourceTag', 'pis', 'department', 'university', 'expectedStartDate', 'duration',
+  'extensionRange',
 ]);
 const STAGE_LIST = STAGES.map((stage) => stage.id).join(', ');
 const OPT_CPT_STATUSES = Object.freeze(['yes', 'no', 'unknown']);
@@ -401,6 +420,39 @@ function normalizeFields(input, partial) {
     result.responsibilities = '';
   }
 
+  if (has('pis')) {
+    const raw = source.pis;
+    if (!Array.isArray(raw) && typeof raw !== 'string') {
+      throw validationError('pis must be a list of names', 'pis');
+    }
+    result.pis = normalizePiList(raw);
+  } else if (!partial) {
+    result.pis = [];
+  }
+
+  for (const field of ACADEMIC_TEXT_FIELDS) {
+    if (!has(field)) {
+      if (!partial) result[field] = '';
+      continue;
+    }
+    if (typeof source[field] !== 'string') {
+      throw validationError(`${field} must be text`, field);
+    }
+    result[field] = singleLine(source[field], MAX_ACADEMIC_TEXT);
+  }
+
+  if (has('sourceFolder')) {
+    if (typeof source.sourceFolder !== 'string') {
+      throw validationError('sourceFolder must be text', 'sourceFolder');
+    }
+    const folder = normalizeSourceFolder(source.sourceFolder);
+    result.sourceFolder = folder;
+    result.sourceTag = sourceTagOf(folder);
+  } else if (!partial) {
+    result.sourceFolder = '';
+    result.sourceTag = '';
+  }
+
   return result;
 }
 
@@ -440,7 +492,30 @@ function makeJob(fields, fixed) {
     sponsorEvidence: fields.sponsorEvidence ?? '',
     sponsorshipStatus: fields.sponsorshipStatus ?? 'unknown',
     responsibilities: fields.responsibilities ?? '',
+    sourceFolder: fields.sourceFolder ?? '',
+    sourceTag: fields.sourceTag ?? '',
+    pis: normalizePiList(fields.pis),
+    department: fields.department ?? '',
+    university: fields.university ?? '',
+    expectedStartDate: fields.expectedStartDate ?? '',
+    duration: fields.duration ?? '',
+    extensionRange: fields.extensionRange ?? '',
   };
+}
+
+/**
+ * @param {unknown} raw one stored record
+ * @returns {{ pis: string[], department: string, university: string, expectedStartDate: string,
+ *   duration: string, extensionRange: string }} the academic fields, every one present and cleaned
+ */
+function academicFieldsOf(raw) {
+  const source = raw !== null && typeof raw === 'object' ? raw : {};
+  const academic = emptyAcademicFields();
+  academic.pis = normalizePiList(source.pis);
+  for (const field of ACADEMIC_TEXT_FIELDS) {
+    academic[field] = singleLine(textOf(source[field]), MAX_ACADEMIC_TEXT);
+  }
+  return academic;
 }
 
 /**
@@ -491,6 +566,9 @@ function coerceJob(raw) {
       .replace(CONTROL_CHARS, '')
       .trim()
       .slice(0, MAX_RESPONSIBILITIES),
+    sourceFolder: normalizeSourceFolder(raw.sourceFolder),
+    sourceTag: sourceTagOf(raw.sourceFolder),
+    ...academicFieldsOf(raw),
   };
 }
 
@@ -1219,7 +1297,7 @@ function normalizeSalaryRangeFilter(value) {
  * view stays clean without anything being thrown away.
  * @param {Record<string, any>} data
  * @param {{
- *   stage?: string, q?: string, sort?: string, board?: string,
+ *   stage?: string, q?: string, sort?: string, board?: string, folder?: string,
  *   sponsorship?: string, optCpt?: string, hasSalary?: boolean,
  *   isContract?: boolean, contractDuration?: string | number, source?: string,
  *   postedWithin?: string | number, deadline?: string, today?: string,
@@ -1227,14 +1305,18 @@ function normalizeSalaryRangeFilter(value) {
  *   columnFilters?: Record<string, { op: string, value?: string | number }>,
  * }} [filters] `today` (`YYYY-MM-DD`) is the day the date filters measure from;
  *   today's local date when it is left out; `archive: 'only'` lists the archive;
- *   `columnFilters` holds one condition per table column, keyed by column id, and
- *   every condition must hold
+ *   `folder` keeps the rows whose source folder is that folder (its tag, so
+ *   case and punctuation never matter); `q` looks in the title, company, notes,
+ *   source folder and every academic field; `columnFilters` holds one condition
+ *   per table column, keyed by column id, and every condition must hold
  * @returns {Record<string, any>[]}
  * @throws {StoreError} VALIDATION_ERROR for an unknown filter, sort value or column condition
  */
 export function listJobs(data, filters = {}) {
   const stage = typeof filters.stage === 'string' ? filters.stage.trim() : '';
   const board = typeof filters.board === 'string' ? filters.board.trim() : '';
+  const folder = typeof filters.folder === 'string' ? filters.folder.trim() : '';
+  const folderTag = sourceTagOf(folder);
   const q = typeof filters.q === 'string' ? filters.q.trim().toLowerCase() : '';
   const archive = normalizeArchiveFilter(filters.archive);
   const sort = typeof filters.sort === 'string' && filters.sort !== '' ? filters.sort : 'updated_desc';
@@ -1270,6 +1352,7 @@ export function listJobs(data, filters = {}) {
       if (archive === 'only' ? !isArchived(job) : isArchived(job)) return false;
       if (stage !== '' && job.stage !== stage) return false;
       if (board !== '' && job.sourceBoard.toLowerCase() !== board.toLowerCase()) return false;
+      if (folder !== '' && sourceTagOf(job.sourceFolder) !== folderTag) return false;
       if (sponsorship !== null && !sponsorship.includes(job.sponsorshipStatus)) return false;
       if (optCpt !== null && !optCpt.includes(job.optCptStatus)) return false;
       if (hasSalary && job.salary.trim() === '') return false;
@@ -1290,7 +1373,12 @@ export function listJobs(data, filters = {}) {
       }
       if (!matchesColumnFilters(job, columnFilters)) return false;
       if (q === '') return true;
-      const haystack = `${job.title}\n${job.company}\n${job.notes}`.toLowerCase();
+      const academic = academicValuesOf(job);
+      const haystack = [
+        job.title, job.company, job.notes, job.sourceFolder,
+        academic.pis, academic.department, academic.university,
+        academic.expectedStartDate, academic.duration, academic.extensionRange,
+      ].join('\n').toLowerCase();
       return haystack.includes(q);
     })
     .sort(compare);
@@ -1323,12 +1411,82 @@ export function listBoards(data, filters = {}) {
 }
 
 /**
+ * The source folders at least one job came from, with their job counts, A to
+ * Z. Folders that differ only by case or punctuation are one folder: the first
+ * label seen (in job order) is the one shown. The counts follow the list, like
+ * `listBoards`: active jobs only unless `archive: 'only'` asks for the archive.
+ * @param {Record<string, any>} data
+ * @param {{ archive?: string }} [filters]
+ * @returns {{ folder: string, count: number }[]}
+ */
+export function listFolders(data, filters = {}) {
+  const archive = normalizeArchiveFilter(filters.archive);
+  /** @type {Map<string, { folder: string, count: number }>} */
+  const counts = new Map();
+  for (const job of data.jobs) {
+    if (archive === 'only' ? !isArchived(job) : isArchived(job)) continue;
+    const folder = normalizeSourceFolder(job.sourceFolder);
+    if (folder === '') continue;
+    const key = sourceTagOf(folder);
+    if (key === '') continue;
+    const entry = counts.get(key);
+    if (entry === undefined) counts.set(key, { folder, count: 1 });
+    else entry.count += 1;
+  }
+  return [...counts.values()].sort((a, b) => compareText(a.folder, b.folder));
+}
+
+/**
+ * The academic fields one bookmark item states. An item from the academic
+ * folder that carries none falls back to reading its own title, so a snapshot
+ * built before these fields existed still fills them in; an item from the jobs
+ * folder never has its title read for academic facts.
+ * @param {any} item one snapshot item
+ * @param {string} folder the folder the bookmark was filed in, or ""
+ * @returns {{ pis: string[], department: string, university: string, expectedStartDate: string,
+ *   duration: string, extensionRange: string }}
+ */
+function academicOfItem(item, folder) {
+  const source = item !== null && typeof item === 'object' ? item : {};
+  const stated = academicFieldsOf(source);
+  const none = stated.pis.length === 0 && ACADEMIC_TEXT_FIELDS.every((field) => stated[field] === '');
+  if (!none || folder === '') return stated;
+  return academicFieldsOf(parseAcademicFields({ title: textOf(source.title) }));
+}
+
+/**
+ * Fill in academic facts a record does not hold yet. Nothing is overwritten: a
+ * PI, a department or a start date the row already has always wins, so a later
+ * import can only add what a row is missing.
+ * @param {Record<string, any>} job the stored record, mutated in place
+ * @param {{ pis: string[], department: string, university: string, expectedStartDate: string,
+ *   duration: string, extensionRange: string }} academic the facts an import read
+ * @returns {boolean} true when the record changed
+ */
+function fillAcademicFields(job, academic) {
+  let changed = false;
+  if (normalizePiList(job.pis).length === 0 && academic.pis.length > 0) {
+    job.pis = normalizePiList(academic.pis);
+    changed = true;
+  }
+  for (const field of ACADEMIC_TEXT_FIELDS) {
+    if (textOf(job[field]) === '' && academic[field] !== '') {
+      job[field] = academic[field];
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+/**
  * Merge one bookmarks snapshot (see src/import/braveSnapshot.js) into the
- * document: insert the URLs that are not tracked yet and attribute jobs that
- * have no board yet. Existing jobs are never overwritten - stage, notes, dates
- * and `updatedAt` stay as they are; the only field an import may still fill in
- * is an empty `sourceBoard`, and never on a job whose board the user chose by
- * hand (`sourceBoardManual`). The run is recorded as `lastImport`.
+ * document: insert the URLs that are not tracked yet, attribute jobs that have
+ * no board yet, and fill in the folder and academic facts of the academic-roles
+ * folder. Existing jobs are never overwritten - stage, notes, dates and
+ * `updatedAt` stay as they are; what an import may still fill in is an empty
+ * `sourceBoard` (never on a job whose board the user chose by hand), an empty
+ * `sourceFolder`, and an academic field the row does not state yet. The run is
+ * recorded as `lastImport`.
  * @param {Record<string, any>} data the document, mutated in place
  * @param {{ items?: any[], boards?: any[] }} snapshot
  * @param {string} [now] ISO timestamp, injectable for tests
@@ -1341,6 +1499,12 @@ export function mergeBookmarks(data, snapshot, now = nowIso()) {
   const knownUrls = new Set(
     data.jobs.map((job) => job.url).filter((url) => typeof url === 'string' && url !== ''),
   );
+  /** @type {Map<string, any>} the first item that names each usable url */
+  const itemByUrl = new Map();
+  for (const item of items) {
+    const url = normalizeJobUrl(item === null || typeof item !== 'object' ? null : item.url);
+    if (url !== null && !itemByUrl.has(url)) itemByUrl.set(url, item);
+  }
   let inserted = 0;
   let skipped = 0;
 
@@ -1355,10 +1519,13 @@ export function mergeBookmarks(data, snapshot, now = nowIso()) {
       ? item.title.trim()
       : (company !== '' ? company : UNTITLED_JOB);
     const board = normalizeBoardLabel(isText(item.board) ? item.board : attributeBoard(url, index));
+    const folder = normalizeSourceFolder(item.sourceFolder);
     const job = makeJob(
       {
         title, company, url, stage: 'saved', location: '', salary: '', notes: '', appliedOn: null, nextActionOn: null,
         sourceBoard: board, sourceBoardUrl: '', sourceBoardManual: false,
+        sourceFolder: folder, sourceTag: sourceTagOf(folder),
+        ...academicOfItem(item, folder),
       },
       {
         id: data.nextJobId,
@@ -1383,6 +1550,18 @@ export function mergeBookmarks(data, snapshot, now = nowIso()) {
     if (board === '') continue;
     job.sourceBoard = board;
     attributed += 1;
+  }
+
+  for (const job of data.jobs) {
+    if (job.url === null) continue;
+    const item = itemByUrl.get(job.url);
+    if (item === undefined) continue;
+    const folder = normalizeSourceFolder(item.sourceFolder);
+    if (textOf(job.sourceFolder) === '' && folder !== '') {
+      job.sourceFolder = folder;
+      job.sourceTag = sourceTagOf(folder);
+    }
+    fillAcademicFields(job, academicOfItem(item, folder));
   }
 
   const run = { startedAt: now, status: 'succeeded', found: items.length, inserted, skipped, attributed };
@@ -1543,7 +1722,9 @@ function wholeSentencesOf(sentences) {
  * Fill in what the enrichment route read from a posting page. Only fields the
  * alert left empty are touched: a salary, a board or a sponsorship sentence the
  * email itself stated always wins, so nothing an import already said is
- * overwritten. The numeric salary bounds stay in the route's answer and are not
+ * overwritten. The academic facts a PI-facing page states (PI(s), department,
+ * university, expected start, duration, extension) fill an empty academic field
+ * the same way. The numeric salary bounds stay in the route's answer and are not
  * stored, because the salary filter reads bounds off the salary text with the
  * same rules.
  * @param {Record<string, any>} data the document, mutated in place
@@ -1585,6 +1766,7 @@ export function applyJobPageFacts(data, results, now = nowIso()) {
       job.sponsorEvidence = evidence;
       changed = true;
     }
+    if (fillAcademicFields(job, academicFieldsOf(facts.academic))) changed = true;
     if (changed) {
       job.updatedAt = now;
       updated += 1;
@@ -1710,6 +1892,13 @@ const CSV_COLUMNS = Object.freeze([
   Object.freeze({ header: 'Sponsors', value: (job) => SPONSORSHIP_LABELS[job.sponsorshipStatus] ?? 'Unknown' }),
   Object.freeze({ header: 'Sponsor evidence', value: (job) => job.sponsorEvidence }),
   Object.freeze({ header: 'Responsibilities', value: (job) => job.responsibilities }),
+  Object.freeze({ header: 'PI(s)', value: (job) => academicValuesOf(job).pis }),
+  Object.freeze({ header: 'Department', value: (job) => academicValuesOf(job).department }),
+  Object.freeze({ header: 'University', value: (job) => academicValuesOf(job).university }),
+  Object.freeze({ header: 'Expected start', value: (job) => academicValuesOf(job).expectedStartDate }),
+  Object.freeze({ header: 'Duration', value: (job) => academicValuesOf(job).duration }),
+  Object.freeze({ header: 'Extension', value: (job) => academicValuesOf(job).extensionRange }),
+  Object.freeze({ header: 'Folder', value: (job) => job.sourceFolder }),
 ]);
 
 /**

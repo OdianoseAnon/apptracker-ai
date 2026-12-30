@@ -29,6 +29,7 @@ import {
   isArchived,
   isNewAlert,
   listBoards,
+  listFolders,
   listJobs,
   loadData,
   markAlertReviewed,
@@ -46,6 +47,8 @@ import { parseAlertText } from './src/domain/alertParser.js';
 import { parseEmailMessage } from './src/domain/emailMessage.js';
 import { daysSince, daysUntil } from './src/domain/dates.js';
 import { STAGE_LABELS } from './src/domain/stages.js';
+import { ACADEMIC_COLUMNS, academicValuesOf, hasAcademicFields } from './src/domain/academicFields.js';
+import { buildPdfReport } from './src/domain/pdfReport.js';
 import {
   COLUMN_FILTER_OPERATOR_LABELS,
   columnFilterKindOf,
@@ -68,6 +71,8 @@ const state = {
   data: emptyData(),
   jobs: [],
   boards: [],
+  /** The source folders the Folder filter offers: `{ folder, count }`, A to Z. */
+  folders: [],
   theme: 'light',
   view: 'cards',
   hiddenColumns: new Set(),
@@ -91,6 +96,7 @@ const state = {
     q: '',
     sort: 'updated_desc',
     board: '',
+    folder: '',
     location: '',
     salaryRange: '',
     sponsorship: '',
@@ -134,6 +140,7 @@ const HIDDEN_COLUMNS_KEY = 'appTracker.hiddenColumns';
  */
 const DEFAULT_HIDDEN_COLUMNS = Object.freeze([
   'posted', 'deadline', 'minYearsExp', 'isContract', 'responsibilities',
+  'pis', 'department', 'university', 'expectedStartDate', 'duration', 'extensionRange', 'folder',
 ]);
 
 /** JSON object of `columnId -> px` widths dragged on the table headers. */
@@ -145,21 +152,32 @@ const COLUMN_FILTERS_KEY = 'appTracker.columnFilters';
 /** Fraction of the workspace the card list keeps in Cards mode (0.2-0.8). */
 const SPLIT_KEY = 'appTracker.splitRatio';
 
-/** Header widths in px used until the user drags a column edge. */
+/**
+ * Header widths in px used until the user drags a column edge. They are set so the
+ * eight columns a fresh browser shows (title, board, jobUrl, salary, location,
+ * optCpt, sponsors, stage) fit a 1280px window without the sheet scrolling sideways.
+ */
 const COLUMN_WIDTHS = Object.freeze({
-  title: 320,
-  board: 150,
-  jobUrl: 70,
-  posted: 100,
-  deadline: 150,
-  salary: 120,
-  location: 120,
-  minYearsExp: 60,
-  isContract: 95,
-  optCpt: 100,
-  sponsors: 110,
-  stage: 105,
-  responsibilities: 210,
+  title: 292,
+  board: 124,
+  jobUrl: 56,
+  posted: 92,
+  deadline: 124,
+  salary: 106,
+  location: 112,
+  minYearsExp: 64,
+  isContract: 88,
+  optCpt: 88,
+  sponsors: 96,
+  stage: 100,
+  responsibilities: 190,
+  pis: 150,
+  department: 140,
+  university: 140,
+  expectedStartDate: 100,
+  duration: 84,
+  extensionRange: 130,
+  folder: 90,
 });
 
 /** Width a column falls back to when COLUMN_WIDTHS has no entry for it. */
@@ -225,6 +243,7 @@ function cacheDom() {
   dom.alertsResetSeen = document.getElementById('alerts-reset-seen');
   dom.exportJsonButton = document.getElementById('export-json');
   dom.exportCsvButton = document.getElementById('export-csv');
+  dom.exportPdfButton = document.getElementById('export-pdf');
   dom.importJsonButton = document.getElementById('import-json');
   dom.importFile = document.getElementById('import-file');
   dom.wipeButton = document.getElementById('wipe-all');
@@ -234,6 +253,7 @@ function cacheDom() {
   dom.search = document.getElementById('search');
   dom.stageFilter = document.getElementById('stage-filter');
   dom.boardFilter = document.getElementById('board-filter');
+  dom.folderFilter = document.getElementById('folder-filter');
   dom.sponsorshipFilter = document.getElementById('sponsorship-filter');
   dom.optCptFilter = document.getElementById('optcpt-filter');
   dom.hasSalary = document.getElementById('has-salary');
@@ -382,6 +402,7 @@ function columnFiltersActive() {
 function filtersActive() {
   return state.filters.stage !== ''
     || state.filters.board !== ''
+    || state.filters.folder !== ''
     || state.filters.q.trim() !== ''
     || state.filters.location.trim() !== ''
     || state.filters.salaryRange !== ''
@@ -572,6 +593,13 @@ function renderFilters() {
   }
   dom.boardFilter.value = state.filters.board;
 
+  dom.folderFilter.textContent = '';
+  dom.folderFilter.appendChild(el('option', { text: 'All', attrs: { value: '' } }));
+  for (const item of state.folders) {
+    dom.folderFilter.appendChild(el('option', { text: item.folder, attrs: { value: item.folder } }));
+  }
+  dom.folderFilter.value = state.filters.folder;
+
   dom.sortSelect.textContent = '';
   for (const sort of state.meta.sorts) {
     dom.sortSelect.appendChild(el('option', { text: sort.label, attrs: { value: sort.id } }));
@@ -740,9 +768,13 @@ function renderBoards() {
   }
 }
 
-/** Recompute the board panel from the stored jobs and repaint the filters. */
+/**
+ * Recompute the board panel and the Folder filter from the stored jobs and
+ * repaint the filters.
+ */
 function loadBoards() {
   state.boards = listBoards(state.data, { archive: archiveFilter() });
+  state.folders = listFolders(state.data, { archive: archiveFilter() });
   renderFilters();
   renderBoards();
 }
@@ -851,6 +883,7 @@ function wireEvents() {
   dom.alertsResetSeen.addEventListener('click', resetSeenHistory);
   dom.exportJsonButton.addEventListener('click', exportJson);
   dom.exportCsvButton.addEventListener('click', exportCsv);
+  dom.exportPdfButton.addEventListener('click', exportPdf);
   dom.importJsonButton.addEventListener('click', pickImportFile);
   dom.importFile.addEventListener('change', importFileChosen);
   dom.wipeButton.addEventListener('click', wipeAll);
@@ -873,6 +906,11 @@ function wireEvents() {
     clearErrorBanner();
     state.filters.board = dom.boardFilter.value;
     renderBoards();
+    loadJobs();
+  });
+  dom.folderFilter.addEventListener('change', () => {
+    clearErrorBanner();
+    state.filters.folder = dom.folderFilter.value;
     loadJobs();
   });
   dom.sortSelect.addEventListener('change', () => {
@@ -1442,13 +1480,18 @@ function titleCell(job) {
   button.addEventListener('click', () => selectJob(job.id, { focusHeading: true }));
   const inspect = el('button', {
     className: 'cell-inspect',
-    text: 'Inspect',
-    attrs: { type: 'button', 'aria-label': `Inspect ${job.title}` },
+    text: '▸',
+    attrs: { type: 'button', 'aria-label': `Inspect ${job.title}`, title: 'Open the inspector' },
   });
   inspect.addEventListener('click', () => selectJob(job.id, { focusHeading: true }));
   wrapper.appendChild(button);
   wrapper.appendChild(inspect);
-  if (isNewAlert(job)) wrapper.appendChild(el('span', { className: 'badge badge-new-alert', text: 'New alert' }));
+  if (isNewAlert(job)) {
+    wrapper.appendChild(el('span', {
+      className: 'new-alert-dot',
+      attrs: { role: 'img', 'aria-label': 'New alert', title: 'Pulled from a job-alert email and not opened yet' },
+    }));
+  }
   wrapper.appendChild(rowDeleteButton(job, 'cell-delete'));
   return wrapper;
 }
@@ -1458,8 +1501,14 @@ function jobLinkCell(job) {
   if (job.url === null) return el('span', { text: '—' });
   return el('a', {
     className: 'external-link',
-    text: 'Open ↗',
-    attrs: { href: job.url, target: '_blank', rel: 'noopener noreferrer' },
+    text: '↗',
+    attrs: {
+      href: job.url,
+      target: '_blank',
+      rel: 'noopener noreferrer',
+      'aria-label': `Open the posting for ${job.title} in a new tab`,
+      title: 'Open the posting',
+    },
   });
 }
 
@@ -1566,6 +1615,51 @@ function sponsorsCell(job) {
 }
 
 /**
+ * A read-only cell of one academic field: the value the record states, or a
+ * dash when it states nothing, with the full text as the tooltip so a clipped
+ * cell still tells its story.
+ * @param {any} job
+ * @param {'pis' | 'department' | 'university' | 'expectedStartDate' | 'duration' | 'extensionRange'} field
+ * @returns {HTMLElement}
+ */
+function academicCell(job, field) {
+  const value = academicValuesOf(job)[field];
+  const text = value === '' ? '—' : value;
+  const span = el('span', { className: 'cell-clip', text });
+  span.title = text;
+  return span;
+}
+
+/** @param {any} job @returns {HTMLElement} */
+function folderCell(job) {
+  const value = typeof job.sourceFolder === 'string' ? job.sourceFolder : '';
+  const text = value === '' ? '—' : value;
+  const span = el('span', { className: 'cell-clip', text });
+  span.title = text;
+  return span;
+}
+
+/**
+ * The one compact line a card prints when a record is an academic role: the
+ * PI(s), the department and the university, then the term it runs for. A record
+ * with no academic detail at all prints nothing.
+ * @param {any} job
+ * @returns {string}
+ */
+function academicLine(job) {
+  if (!hasAcademicFields(job)) return '';
+  const values = academicValuesOf(job);
+  const parts = [];
+  if (values.pis !== '') parts.push(values.pis);
+  if (values.department !== '') parts.push(values.department);
+  if (values.university !== '') parts.push(values.university);
+  const term = [values.expectedStartDate, values.duration].filter((part) => part !== '').join(' · ');
+  if (term !== '') parts.push(term);
+  if (values.extensionRange !== '') parts.push(values.extensionRange);
+  return parts.join(' · ');
+}
+
+/**
  * How long ago a job was posted, in words.
  * @param {any} job
  * @returns {string} "Today", "3d ago", or "" when the job carries no posted date
@@ -1660,6 +1754,13 @@ function cellFor(columnId, job) {
   if (columnId === 'minYearsExp') {
     return el('span', { text: job.minYearsExp === null || job.minYearsExp === undefined ? '—' : String(job.minYearsExp) });
   }
+  if (columnId === 'pis') return academicCell(job, 'pis');
+  if (columnId === 'department') return academicCell(job, 'department');
+  if (columnId === 'university') return academicCell(job, 'university');
+  if (columnId === 'expectedStartDate') return academicCell(job, 'expectedStartDate');
+  if (columnId === 'duration') return academicCell(job, 'duration');
+  if (columnId === 'extensionRange') return academicCell(job, 'extensionRange');
+  if (columnId === 'folder') return folderCell(job);
   return el('span', { text: '' });
 }
 
@@ -1674,19 +1775,17 @@ function columnWidthOf(columnId) {
 }
 
 /**
- * Size the sheet from the visible columns: every column carries an explicit px
- * width, so a drag is honoured exactly and the wrapper scrolls sideways once the
- * sheet is wider than the viewport.
+ * Size the sheet from the visible columns: every column carries its pixel width
+ * (a drag, or the spreadsheet default) and the sheet itself is always 100% wide,
+ * so the columns stretch in proportion to fill the pane at any viewport. Only
+ * when the widths add up to more than the pane does `#table-wrap` scroll
+ * sideways, which keeps a dragged column exact instead of clipping it.
  */
 function applyColumnWidths() {
-  let total = 0;
   for (const column of visibleColumns()) {
-    const width = columnWidthOf(column.id);
-    total += width;
     const col = dom.colRefs.get(column.id);
-    if (col !== undefined) col.style.width = `${width}px`;
+    if (col !== undefined) col.style.width = `${columnWidthOf(column.id)}px`;
   }
-  dom.table.style.width = `${total}px`;
 }
 
 /**
@@ -2069,6 +2168,8 @@ function renderRow(job) {
 
   button.appendChild(title);
   button.appendChild(line2);
+  const academic = academicLine(job);
+  if (academic !== '') button.appendChild(el('span', { className: 'row-line-academic', text: academic }));
   button.appendChild(line3);
   button.addEventListener('click', (event) => {
     selectJob(job.id, { focusHeading: event.detail === 0 });
@@ -2203,7 +2304,11 @@ function detailVisible() {
 function inspectorBar() {
   const bar = el('div', { className: 'inspector-bar' });
   bar.appendChild(el('span', { className: 'inspector-title', text: 'Inspector' }));
-  const close = el('button', { className: 'button inspector-close', text: 'Close', attrs: { type: 'button' } });
+  const close = el('button', {
+    className: 'button inspector-close',
+    text: '✕',
+    attrs: { type: 'button', 'aria-label': 'Close inspector', title: 'Close the inspector' },
+  });
   close.addEventListener('click', closeInspector);
   bar.appendChild(close);
   return bar;
@@ -2321,6 +2426,26 @@ function historyLine(events) {
   return events.map((event) => stageLabel(event.toStage)).join(' → ');
 }
 
+/**
+ * The academic block of the inspector: one row per academic column, with a
+ * dash where the record states nothing, and the folder the bookmark came from.
+ * It is shown only for a record `hasAcademicFields` calls academic, so a plain
+ * job never carries six rows of dashes.
+ * @param {any} job
+ * @returns {HTMLElement}
+ */
+function academicBlock(job) {
+  const values = academicValuesOf(job);
+  const dl = el('dl', { className: 'detail-fields academic-fields' });
+  for (const column of ACADEMIC_COLUMNS) {
+    const value = values[column.id];
+    addTextRow(dl, column.label, value === '' ? '—' : value);
+  }
+  const folder = typeof job.sourceFolder === 'string' && job.sourceFolder !== '' ? job.sourceFolder : '—';
+  addTextRow(dl, 'Folder', folder);
+  return dl;
+}
+
 /** @param {HTMLElement} pane */
 function renderView(pane) {
   const job = state.detail.job;
@@ -2368,6 +2493,7 @@ function renderView(pane) {
   }
   addTextRow(fields, 'Notes', job.notes);
   pane.appendChild(fields);
+  if (hasAcademicFields(job)) pane.appendChild(academicBlock(job));
 
   const meta = el('dl', { className: 'detail-fields' });
   addTextRow(meta, 'Source', SOURCE_LABELS[job.source] ?? job.source);
@@ -3511,6 +3637,25 @@ function exportJson() {
 function exportCsv() {
   downloadFile(`jobtracker-${todayLocalDate()}.csv`, toCsv(state.jobs), 'text/csv;charset=utf-8');
   showBanner(`Exported ${state.jobs.length} jobs as CSV.`, 'info');
+}
+
+/**
+ * Download the list exactly as it is on screen (same filters and sort) as the
+ * landscape PDF table a professor scans: Role, PI(s), Department, University,
+ * Expected start, Duration, Extension, Status and Role link, every cell
+ * sanitized and every role link clickable.
+ */
+function exportPdf() {
+  const report = buildPdfReport(state.jobs, { date: todayLocalDate() });
+  downloadFile(report.fileName, report.bytes, 'application/pdf');
+  if (report.rows === 0) {
+    showBanner('Exported an empty PDF table: no roles match the current filters.', 'info');
+    return;
+  }
+  showBanner(
+    `Exported ${report.rows} roles as a PDF table (${report.pages} page${report.pages === 1 ? '' : 's'}).`,
+    'info',
+  );
 }
 
 function pickImportFile() {

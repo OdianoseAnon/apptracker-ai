@@ -317,6 +317,43 @@ test('applyJobPageFacts quotes whole sentences, drops failed pages and tolerates
   assert.equal(data.jobs.length, 1, 'no page result ever adds a row');
 });
 
+test('applyJobPageFacts fills the academic facts a posting page states and never replaces them', () => {
+  const data = emptyData();
+  mergeAlerts(data, {
+    items: [{ url: 'https://www.nber.org/job-openings/ra', title: 'Research Assistant', company: 'NBER' }],
+  }, T1);
+
+  const outcome = applyJobPageFacts(data, [{
+    url: 'https://www.nber.org/job-openings/ra', ok: true, reason: '', board: '', salaryRange: '',
+    authorization: [],
+    academic: {
+      pis: ['Prof. Jane Doe'], department: 'Department of Economics', university: 'Harvard University',
+      expectedStartDate: 'Summer 2026', duration: '1 year', extensionRange: 'Renewable',
+    },
+  }], T2);
+  assert.deepEqual(outcome, { matched: 1, updated: 1 });
+
+  const job = data.jobs[0];
+  assert.deepEqual(job.pis, ['Jane Doe'], 'an honorific is dropped on the way in');
+  assert.equal(job.department, 'Department of Economics');
+  assert.equal(job.university, 'Harvard University');
+  assert.equal(job.expectedStartDate, 'Summer 2026');
+  assert.equal(job.duration, '1 year');
+  assert.equal(job.extensionRange, 'Renewable');
+  assert.equal(job.updatedAt, T2);
+
+  const again = applyJobPageFacts(data, [{
+    url: 'https://www.nber.org/job-openings/ra', ok: true, reason: '', board: '', salaryRange: '',
+    authorization: [],
+    academic: { pis: ['John Smith'], university: 'Yale University', duration: '2 years' },
+  }], T1);
+  assert.deepEqual(again, { matched: 1, updated: 0 }, 'a row that already states the facts is left alone');
+  assert.deepEqual(job.pis, ['Jane Doe']);
+  assert.equal(job.university, 'Harvard University');
+  assert.equal(job.duration, '1 year');
+  assert.equal(job.updatedAt, T2, 'a page that filled nothing in does not move the timestamp');
+});
+
 test('an alert item titled with an [image: …] caption is skipped, never saved as a job', () => {
   const data = emptyData();
   const run = mergeAlerts(data, {

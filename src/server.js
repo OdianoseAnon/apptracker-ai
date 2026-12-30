@@ -42,6 +42,8 @@ const STATIC_FILES = new Map([
   ['/src/domain/usLocations.js', { file: path.join(DOMAIN_DIR, 'usLocations.js'), type: JS_TYPE }],
   ['/src/domain/emailMessage.js', { file: path.join(DOMAIN_DIR, 'emailMessage.js'), type: JS_TYPE }],
   ['/src/domain/alertParser.js', { file: path.join(DOMAIN_DIR, 'alertParser.js'), type: JS_TYPE }],
+  ['/src/domain/academicFields.js', { file: path.join(DOMAIN_DIR, 'academicFields.js'), type: JS_TYPE }],
+  ['/src/domain/pdfReport.js', { file: path.join(DOMAIN_DIR, 'pdfReport.js'), type: JS_TYPE }],
 ]);
 
 /**

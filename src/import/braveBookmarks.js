@@ -17,6 +17,7 @@ import {
   normalizeBoardLabel,
   registrableHost,
 } from '../domain/boards.js';
+import { ACADEMIC_FOLDER_NAME, normalizeSourceFolder } from '../domain/academicFields.js';
 
 const PROFILE_SEGMENTS = ['BraveSoftware', 'Brave-Browser', 'User Data', 'Default', 'Bookmarks'];
 
@@ -303,4 +304,40 @@ export function flattenBoards(folder, folderPath = '') {
 
   if (folder && typeof folder === 'object') walk(folder, '', base);
   return items;
+}
+
+/**
+ * Resolve the academic-roles folder (`NBER`) that sits next to the jobs folder,
+ * the same way the `boards` folder does. A missing folder is not an error: the
+ * import simply carries no academic roles, so a user who keeps no such folder
+ * sees no change at all.
+ * @param {any} doc parsed bookmarks document
+ * @param {string} folderPath the configured jobs folder path
+ * @param {string} [name] sibling folder name, default "NBER"
+ * @returns {{ folder: any, folderPath: string } | null} the folder node and its path
+ */
+export function findAcademicFolder(doc, folderPath, name = ACADEMIC_FOLDER_NAME) {
+  const sibling = boardsFolderOf(folderPath, name);
+  if (sibling === null) return null;
+  try {
+    return { folder: findFolder(doc, sibling.boardsPath), folderPath: sibling.boardsPath };
+  } catch (err) {
+    if (err instanceof ImportError) return null;
+    throw err;
+  }
+}
+
+/**
+ * Collect the academic-role bookmarks below the academic folder, depth-first,
+ * sub-folders included. Every item carries `sourceFolder`, the name of the
+ * folder the bookmark was filed in, so the Folder filter and the exports can
+ * name it; a bookmark whose URL is unusable is still returned with
+ * `url: null`, so the caller counts it as skipped like any other bookmark.
+ * @param {any} folder the folder node from findAcademicFolder
+ * @param {string} [folderName] the folder name stored on each item
+ * @returns {{ title: string, url: string | null, bookmarkedAt: string | null, sourceFolder: string }[]}
+ */
+export function flattenAcademicFolder(folder, folderName = ACADEMIC_FOLDER_NAME) {
+  const name = normalizeSourceFolder(folderName);
+  return flattenFolder(folder).map((item) => ({ ...item, sourceFolder: name }));
 }

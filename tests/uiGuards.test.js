@@ -168,7 +168,7 @@ test('app.js keeps Table rows whole: the sheet gets the row, details slide in on
   assert.ok(JS.includes("if (next === 'table') state.inspectorOpen = false;"));
   assert.ok(JS.includes('function closeInspector()'));
   assert.ok(JS.includes('function inspectorBar()'));
-  assert.ok(JS.includes("text: 'Inspect',"), 'each row carries a quick Inspect action');
+  assert.ok(JS.includes("'aria-label': `Inspect ${job.title}`,"), 'each row carries an icon-only Inspect action that names its job');
   assert.ok(JS.includes("className: 'inspector-bar'"));
   assert.ok(!JS.includes('innerHTML'), 'the inspector is built with el(), never HTML strings');
 
@@ -185,7 +185,8 @@ test('the pane split and the column widths each persist under their own key', ()
   assert.ok(JS.includes("dom.layout.style.setProperty('--split-list'"));
   assert.ok(JS.includes("dom.layout.style.setProperty('--split-detail'"));
   assert.ok(JS.includes('dom.splitter.setAttribute(\'aria-valuenow\''));
-  assert.ok(JS.includes('dom.table.style.width = `${total}px`;'));
+  assert.equal(JS.includes('dom.table.style.width ='), false,
+    'the sheet stretches to the pane instead of being pinned to a pixel width');
   assert.ok(JS.includes('dom.table.insertBefore(group, dom.tableHead);'));
   for (const name of [
     'columnWidthOf', 'applyColumnWidths', 'renderColumnGroup', 'columnResizer',
@@ -314,6 +315,7 @@ test('index.html and app.js wire the manual alert dialog, the Source filter and 
   assert.ok(CSS.includes('.job-row.is-new-alert button.row'));
   assert.ok(CSS.includes('#jobs-table tbody tr.is-new-alert td'));
   assert.ok(CSS.includes('.badge-new-alert'));
+  assert.ok(CSS.includes('.new-alert-dot'), 'the sheet marks a new alert with a dot instead of a word');
   assert.ok(CSS.includes('.alerts-dialog'));
 });
 
@@ -537,8 +539,9 @@ test('every card and every table row carries its own Delete button and its board
   assert.ok(newAlertCard !== null, 'the new-alert card rule exists');
   assert.equal(newAlertCard[1].includes('background'), false,
     'a board tint is never painted over by the new-alert cue - the accent edge and the badge say it is new');
-  assert.ok(JS.includes("if (isNewAlert(job)) wrapper.appendChild(el('span', { className: 'badge badge-new-alert', text: 'New alert' }));"),
-    'the table marks a new alert with the same badge');
+  assert.ok(JS.includes("className: 'new-alert-dot',"), 'the table marks a new alert with a dot beside its title');
+  assert.ok(JS.includes("attrs: { role: 'img', 'aria-label': 'New alert', title: 'Pulled from a job-alert email and not opened yet' },"),
+    'the dot still says \"New alert\" to a screen reader');
   assert.ok(CSS.includes('#jobs-table tbody tr.is-new-alert td:first-child'), 'the table row keeps its accent edge');
 });
 

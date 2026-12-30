@@ -12,7 +12,7 @@ const JS = fs.readFileSync(path.join(PUBLIC_DIR, 'app.js'), 'utf8');
 const STORE = fs.readFileSync(path.join(PUBLIC_DIR, 'storage.js'), 'utf8');
 
 const THEME_TOKENS = [
-  '--bg', '--panel', '--text', '--muted', '--border',
+  '--bg', '--panel', '--text', '--muted', '--border', '--hairline',
   '--accent', '--accent-hover', '--on-accent', '--danger',
   '--link', '--focus-ring', '--glow', '--bg-image', '--board', '--board-bg',
   '--thead-bg', '--th-active-bg', '--cell-bg', '--cell-hover-bg',
@@ -123,29 +123,66 @@ test('styles.css defines both themes and nothing depends on the OS colour scheme
 });
 
 test('the two themes carry the documented palettes', () => {
-  assert.match(DARK, /--bg: #05070d;/);
-  assert.match(DARK, /--panel: #0a0f1c;/);
-  assert.match(DARK, /--text: #dbe7f5;/);
-  assert.match(DARK, /--accent: #00d4ff;/);
-  assert.match(DARK, /--accent-hover: #38bdf8;/);
-  assert.match(DARK, /--on-accent: #05070d;/);
+  assert.match(DARK, /--bg: #0b0e0d;/);
+  assert.match(DARK, /--panel: #121615;/);
+  assert.match(DARK, /--text: #dfe7e3;/);
+  assert.match(DARK, /--hairline: #2b3230;/, 'the night shift has one weight of rule');
+  assert.match(DARK, /--accent: #7ab7aa;/, 'the dark accent is the light teal lifted to 60% lightness');
+  assert.match(DARK, /--accent-hover: #96c8bd;/);
+  assert.match(DARK, /--on-accent: #06100e;/);
 
-  assert.match(LIGHT, /--bg: #f3f6f4;/);
+  assert.match(LIGHT, /--bg: #f4f6f4;/, 'the canvas is #f4f6f4');
   assert.match(LIGHT, /--panel: #ffffff;/);
-  assert.match(LIGHT, /--text: #0f172a;/);
-  assert.match(LIGHT, /--accent: #1d6f42;/);
-  assert.match(LIGHT, /--accent-hover: #175c36;/);
+  assert.match(LIGHT, /--text: #111111;/);
+  assert.match(LIGHT, /--accent: #1f5e5b;/, 'the accent is #1f5e5b');
+  assert.match(LIGHT, /--accent-hover: #164644;/);
   assert.match(LIGHT, /--on-accent: #ffffff;/);
-  assert.match(LIGHT, /--border: #d0d7de;/);
-  assert.match(LIGHT, /--focus-ring: #1f2937;/);
+  assert.match(LIGHT, /--danger: #b91c1c;/, 'the alert red is #b91c1c');
+  assert.match(LIGHT, /--link: #1f5e5b;/, 'a link carries the accent');
+  assert.match(LIGHT, /--hairline: #c8d1cc;/, 'the hairlines are #c8d1cc');
+  assert.match(LIGHT, /--border: #111111;/, 'the light theme draws black keylines');
+  assert.match(LIGHT, /--focus-ring: #111111;/);
   assert.match(LIGHT, /--cell-bg: #ffffff;/);
+  assert.match(LIGHT, /--board: #1f5e5b;/, 'a board chip carries the accent');
+});
+
+test('the ledger rules use the hairline, the controls keep their keyline, the alert dot is red', () => {
+  // The 1px rules that divide the bands, the panes and the sheet: hairlines.
+  const HAIRLINES = [
+    ['.menu-drawer', /border-top: 1px solid var\(--hairline\);/],
+    ['.boards', /border-bottom: 1px solid var\(--hairline\);/],
+    ['.toolbar', /border-bottom: 1px solid var\(--hairline\);/],
+    ['.filters', /border-top: 1px solid var\(--hairline\);/],
+    ['.filters-more', /border-top: 1px solid var\(--hairline\);/],
+    ['.banner', /border-bottom: 1px solid var\(--hairline\);/],
+    ['.inspector-bar', /border-bottom: 1px solid var\(--hairline\);/],
+    ['#jobs-table thead th', /border-bottom: 1px solid var\(--hairline\);\s*border-right: 1px solid var\(--hairline\);/],
+    ['#jobs-table th', /border-bottom: 1px solid var\(--hairline\);\s*border-right: 1px solid var\(--hairline\);/],
+    ['.splitter::before', /background: var\(--hairline\);/],
+    ['.col-resizer::after', /background: var\(--hairline\);/],
+  ];
+  for (const [selector, pattern] of HAIRLINES) {
+    assert.match(blockOf(CSS, selector), pattern, `${selector} must draw a hairline`);
+  }
+
+  // A control keeps its black keyline, so a button never dissolves into the plane.
+  for (const selector of ['.board-item', '.row-delete', '.badge']) {
+    assert.match(blockOf(CSS, selector), /border: 1px solid var\(--border\);/, `${selector} must keep its keyline`);
+  }
+  assert.match(blockOf(CSS, '.app-header'), /border-bottom: 2px solid var\(--border\);/, 'the masthead keeps the heavy rule');
+
+  // The dot that marks a new alert is the one red, never the accent.
+  const dot = blockOf(CSS, '.new-alert-dot');
+  assert.match(dot, /background: var\(--danger\);/);
+  assert.equal(dot.includes('--accent'), false, 'the dot is not painted with the accent');
 });
 
 test('the light theme keeps every ink and surface pair readable at 4.5:1 or better', () => {
   const PAIRS = [
     ['--text', '--panel'], ['--text', '--bg'], ['--muted', '--panel'], ['--muted', '--bg'],
     ['--on-accent', '--accent'], ['--on-accent', '--accent-hover'],
-    ['--link', '--panel'], ['--danger', '--panel'], ['--board', '--board-bg'],
+    ['--link', '--panel'], ['--link', '--bg'], ['--danger', '--panel'], ['--danger', '--bg'],
+    ['--danger', '--new-alert-bg'], ['--board', '--board-bg'],
     ['--text', '--thead-bg'], ['--text', '--th-active-bg'], ['--text', '--cell-bg'],
     ['--muted', '--cell-hover-bg'],
     ['--text', '--new-alert-bg'],
