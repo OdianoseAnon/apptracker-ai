@@ -74,10 +74,10 @@ function blockOf(css, selector) {
 const DARK = blockOf(CSS, ':root[data-theme="dark"]');
 const LIGHT = blockOf(CSS, ':root[data-theme="light"]');
 
-test('public/ holds the page, its two modules, the stylesheet and the one-time seed', () => {
+test('public/ holds the page, its two modules, the stylesheet, the tab icon and the one-time seed', () => {
   assert.deepEqual(
     fs.readdirSync(PUBLIC_DIR).sort(),
-    ['app.js', 'index.html', 'seed.json', 'storage.js', 'styles.css'],
+    ['app.js', 'favicon.svg', 'index.html', 'seed.json', 'storage.js', 'styles.css'],
   );
 });
 

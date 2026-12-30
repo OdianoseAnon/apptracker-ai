@@ -560,10 +560,12 @@ which reads the posting pages the browser hands it and keeps nothing:
 | `/api/imports/alerts-file` | `{ "snapshot": { "source": "alerts_url", "urlHost", "exportedAt", "messageCount", "sizeBytes", "feed" } }` when the Apps Script web app URL is configured (or `"source": "alerts_file"` with `"fileName"` for a local copy; `feed` is the raw `apptracker-alerts.json` text the browser parses), `501 ALERTS_FILE_NOT_CONFIGURED` while neither `JOBTRACKER_ALERTS_URL` nor `JOBTRACKER_ALERTS_FILE` is set, or `422 IMPORT_FAILED` when the feed is missing, unreachable, too large, not JSON or has no `messages` list |
 | `/api/imports/job-pages` (`POST`) | takes `{ "urls": ["https://example.com/job/1"] }`, at most `MAX_BATCH_URLS` (12) links, and answers `{ "results": [{ "url", "ok", "reason", "board", "salaryRange", "salaryMin", "salaryMax", "authorization", "academic" }] }`, one entry per link in the order it was sent (`academic` holds only the PI-facing facts the page states, and `{}` when it states none); `400 VALIDATION_ERROR` (with `field: "urls"`) for a malformed body or a longer list. A page that answered 403, timed out or was not HTML comes back with `ok: false` and its reason, never as a failed request |
 
-Everything else is static: `/`, `/app.js`, `/storage.js`, `/styles.css`, `/seed.json`, and the eleven rule
+Everything else is static: `/`, `/app.js`, `/storage.js`, `/styles.css`, `/favicon.svg`, `/seed.json`, and the eleven rule
 modules `/src/domain/{boards,url,dates,stages,salary,usLocations,alertParser,emailMessage,columnFilters,academicFields,pdfReport}.js`
 that the browser imports and the Node tests import from `src/domain/` directly. Any other path, and any other
-`POST`, `PATCH` or `DELETE`, is a `404`.
+`POST`, `PATCH` or `DELETE`, is a `404`. The tab icon is that one SVG and nothing else: the page's
+`<link rel="icon" type="image/svg+xml" href="/favicon.svg">` is what stops the browser asking for a
+`/favicon.ico` that this server does not serve.
 There is no `/api/jobs`: the page reads and writes its own storage.
 
 ## Layout
@@ -579,6 +581,7 @@ public/index.html      the page, its inline theme script, the header with the â˜
 public/app.js          the UI: rendering, events, imports (Brave, alerts, Gmail, alerts feed), export (JSON, CSV, PDF), wipe
 public/storage.js      the data layer: the document in localStorage, validation, filters, alert merge, bookmark merge, seen ledger, CSV
 public/styles.css      both themes, the board tints, no framework, no build
+public/favicon.svg     the tab icon: the light theme accent tile with a white table, plain SVG, no script
 public/seed.json       the one-time import payload from the old database - delete when done
 .env.example           the optional configuration keys, with comments (copy to .env, which is git-ignored)
 tests/                 twenty-three node:test files and the synthetic bookmarks fixtures

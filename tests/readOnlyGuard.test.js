@@ -156,7 +156,7 @@ test('the alert-feed URL reader only fetches: one GET, no credentials and no tok
 
 test('no browser file and no served module ever mentions the Gmail credentials', () => {
   for (const relative of [
-    'public/app.js', 'public/storage.js', 'public/index.html', 'public/styles.css',
+    'public/app.js', 'public/storage.js', 'public/index.html', 'public/styles.css', 'public/favicon.svg',
     'src/domain/alertParser.js', 'src/domain/emailMessage.js',
     'src/domain/academicFields.js', 'src/domain/pdfReport.js',
   ]) {
