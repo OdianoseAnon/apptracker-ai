@@ -48,9 +48,13 @@ test('the Board badge and the Board detail row are drawn only for a job that has
   assert.ok(JS.includes('function boardOf(job)'));
   assert.ok(JS.includes('const board = boardOf(job);'));
   assert.ok(JS.includes("if (board !== '') line2.appendChild(boardBadge(board));"));
-  assert.ok(JS.includes("if (board !== '') addRow(meta, 'Board', boardValue(job, shortBoardLabel(board) || board));"));
+  assert.ok(
+    JS.includes("if (board !== '') addRow(dl, 'Board', boardValue(job, shortBoardLabel(board) || board));"),
+    'the Board row sits in the provenance block, behind the disclosure',
+  );
   assert.ok(!JS.includes('boardBadge(job.sourceBoard)'), 'no badge straight from the raw field');
   assert.ok(!JS.includes("addTextRow(meta, 'Board', job.sourceBoard)"), 'no blank Board row');
+  assert.equal(JS.includes("addRow(meta, 'Board'"), false, 'the Board row is no longer on the face of the pane');
 });
 
 test('boardPresetsOf tolerates a payload without presets', () => {
@@ -141,8 +145,8 @@ test('index.html carries the view toggle, the new filters and the table shell', 
   for (const text of ['Cards', 'Table', '1-Yr Contract', 'Has salary']) {
     assert.ok(html.includes(text), `index.html must carry the label "${text}"`);
   }
-  assert.match(html, /<button type="button" id="view-cards" class="button view-button" aria-pressed="true">Cards<\/button>/);
-  assert.match(html, /<button type="button" id="view-table" class="button view-button" aria-pressed="false">Table<\/button>/);
+  assert.match(html, /<button type="button" id="view-cards" class="button icon-button view-button" aria-pressed="true" aria-label="Cards" title="Cards view"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-cards"><\/use><\/svg><span class="sr-only">Cards<\/span><\/button>/);
+  assert.match(html, /<button type="button" id="view-table" class="button icon-button view-button" aria-pressed="false" aria-label="Table" title="Table view"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-table"><\/use><\/svg><span class="sr-only">Table<\/span><\/button>/);
   assert.match(html, /<main class="layout" id="layout" data-view="cards">/);
   assert.match(
     html,
@@ -341,7 +345,11 @@ test('index.html and app.js wire the Posted/Deadline columns, filters and the on
   for (const id of ['pull-gmail', 'posted-within', 'deadline-filter']) {
     assert.ok(html.includes(`id="${id}"`), `index.html must define id="${id}"`);
   }
-  assert.match(html, /<button type="button" id="pull-gmail" class="button">Pull Alerts<\/button>/);
+  assert.match(
+    html,
+    /<button type="button" id="pull-gmail" class="button icon-button menu-action" aria-label="Pull Alerts" title="Pull Alerts">/,
+    'Pull Alerts is an icon button in the drawer, its words carried by aria-label and title',
+  );
   for (const label of ['24h (≤1d)', '3 days', '7 days', '14 days', '30 days', 'Upcoming only', 'Due in ≤7d', 'Has deadline']) {
     assert.ok(html.includes(label), `the date filters must offer "${label}"`);
   }
@@ -404,11 +412,16 @@ test('app.js and storage.js pull the Apps Script feed, keep the seen ledger and 
 
 test('Pull Alerts is the one alerts button: it pulls by itself and keeps the manual dialog behind a banner link', () => {
   const html = fs.readFileSync(path.join(HERE, '..', 'public', 'index.html'), 'utf8');
-  const alertButtons = html.match(/<button type="button" id="[^"]+" class="button[^"]*">[^<]*alert[^<]*<\/button>/gi) ?? [];
+  // Every button in the masthead (drawer included) whose words or whose label
+  // mention an alert, by id. The manual dialog below the masthead is not counted.
+  const masthead = html.slice(0, html.indexOf('</header>'));
+  const alertButtons = [...masthead.matchAll(/<button\b([^>]*)>([\s\S]*?)<\/button>/g)]
+    .filter(([, attrs, inner]) => /alert/i.test(attrs) || /alert/i.test(inner))
+    .map(([, attrs]) => (attrs.match(/id="([^"]+)"/) ?? [null, '(no id)'])[1]);
   assert.deepEqual(
-    alertButtons.map((button) => button.match(/id="([^"]+)"/)[1]),
+    alertButtons,
     ['pull-gmail'],
-    'the header keeps exactly one alerts button, and it is Pull Alerts',
+    'the masthead keeps exactly one alerts button, and it is Pull Alerts',
   );
 
   const match = JS.match(/async function pullAlerts\(\) \{[\s\S]*?\n\}/);
@@ -438,27 +451,53 @@ test('Pull Alerts is the one alerts button: it pulls by itself and keeps the man
   assert.ok(html.includes('apptracker-alerts.json'), 'the dialog still explains the manual paste / .eml / .json options');
 });
 
-test('the secondary actions live in a ☰ Menu drawer, not in the header row', () => {
+test('the secondary actions live in an icon-only drawer, not in the header row', () => {
   const html = fs.readFileSync(path.join(HERE, '..', 'public', 'index.html'), 'utf8');
   assert.match(
     html,
-    /<button type="button" id="menu-toggle" class="button menu-toggle" aria-expanded="false" aria-controls="menu-drawer">☰ Menu<\/button>/,
+    /<button type="button" id="menu-toggle" class="button icon-button menu-toggle" aria-expanded="false" aria-controls="menu-drawer" aria-label="Menu" title="Menu">/,
+    'the drawer toggle is an icon whose name is in aria-label',
   );
   assert.match(html, /<div id="menu-drawer" class="menu-drawer" role="group" aria-label="Menu" hidden>/);
 
   const drawerStart = html.indexOf('<div id="menu-drawer"');
   const drawer = html.slice(drawerStart, html.indexOf('</header>'));
   for (const id of [
-    'import-brave', 'pull-gmail', 'export-json', 'export-csv', 'import-json', 'import-file',
-    'archive-toggle', 'theme-toggle', 'wipe-all',
+    'import-format', 'import-run', 'import-file', 'export-format', 'export-run',
+    'pull-gmail', 'archive-toggle', 'theme-toggle', 'wipe-all',
   ]) {
     assert.ok(drawer.includes(`id="${id}"`), `the drawer must hold ${id}`);
   }
+  // One format choice per action: the two pairs replace the four export buttons.
+  assert.match(
+    drawer,
+    /<select id="import-format" class="menu-select">\s*<option value="brave">Brave<\/option>\s*<option value="json">JSON<\/option>\s*<\/select>/,
+  );
+  assert.match(
+    drawer,
+    /<select id="export-format" class="menu-select">\s*<option value="json">JSON<\/option>\s*<option value="csv">CSV<\/option>\s*<option value="pdf">PDF<\/option>\s*<\/select>/,
+  );
+  for (const gone of ['export-json', 'export-csv', 'export-pdf', 'import-brave', 'import-json']) {
+    assert.equal(html.includes(`id="${gone}"`), false, `the old ${gone} button is gone`);
+  }
+
   const headerRow = html.slice(html.indexOf('<header class="app-header">'), drawerStart);
-  for (const id of ['add-job', 'menu-toggle', 'last-import']) {
+  for (const id of ['menu-toggle', 'last-import']) {
     assert.ok(headerRow.includes(`id="${id}"`), `the header row keeps only ${id}`);
   }
   assert.equal(headerRow.includes('id="wipe-all"'), false, 'Delete all data sits behind the menu');
+  assert.equal(headerRow.includes('id="add-job"'), false, 'Add job moved to the toolbar');
+
+  // Every control in the masthead is an icon with its words in aria-label: no
+  // button in the header row or the drawer is a word.
+  const controls = [...(headerRow + drawer).matchAll(/<button\b([^>]*)>([\s\S]*?)<\/button>/g)];
+  assert.ok(controls.length >= 7, 'the masthead carries the toggle and the drawer actions');
+  for (const [, attrs, inner] of controls) {
+    assert.match(attrs, /class="[^"]*\bicon-button\b[^"]*"/, `a masthead control is an icon button: ${attrs.trim()}`);
+    assert.match(attrs, /aria-label="[^"]+"/, `a masthead control names itself: ${attrs.trim()}`);
+    assert.match(attrs, /title="[^"]+"/, `a masthead control carries a tooltip: ${attrs.trim()}`);
+    assert.ok(inner.startsWith('<svg class="icon"'), `a masthead control draws a glyph, not a word: ${inner.slice(0, 40)}`);
+  }
 
   for (const call of [
     'function renderMenu(',
@@ -467,11 +506,103 @@ test('the secondary actions live in a ☰ Menu drawer, not in the header row', (
     "dom.menuToggle.addEventListener('click', toggleMenu);",
     'dom.menuDrawer.hidden = !state.menuOpen;',
     "dom.menuToggle.setAttribute('aria-expanded', state.menuOpen ? 'true' : 'false');",
+    'function runChosenImport(',
+    'function runChosenExport(',
+    "dom.importRun.addEventListener('click', runChosenImport);",
+    "dom.exportRun.addEventListener('click', runChosenExport);",
+    "if (dom.importFormat.value === 'json') {",
+    'const format = dom.exportFormat.value;',
+    "if (format === 'csv') exportCsv();",
+    "else if (format === 'pdf') exportPdf();",
   ]) {
     assert.ok(JS.includes(call), `app.js must contain ${call}`);
   }
   assert.ok(CSS.includes('.menu-drawer {'), 'the drawer has its own layout');
   assert.ok(CSS.includes('.menu-toggle[aria-expanded="true"]'), 'the open drawer button is marked');
+  assert.ok(CSS.includes('.menu-group {'), 'the drawer groups each action with its format choice');
+  assert.ok(CSS.includes('.menu-select {'), 'the format select in the drawer has its own rule');
+});
+
+test('the search field is an icon-away box that opens on request, keeps its query and closes on Escape', () => {
+  const html = fs.readFileSync(path.join(HERE, '..', 'public', 'index.html'), 'utf8');
+  assert.match(
+    html,
+    /<button type="button" id="search-toggle" class="button icon-button search-toggle" aria-expanded="false" aria-controls="search" aria-label="Search jobs" title="Search jobs">/,
+  );
+  assert.match(html, /<div id="search-box" class="search-box" hidden>/);
+  assert.match(
+    html,
+    /<input type="search" id="search" class="search" placeholder="Search jobs…" aria-label="Search jobs" autocomplete="off">/,
+  );
+  const row = html.slice(html.indexOf('<div class="toolbar-row">'), html.indexOf('<div class="filters"'));
+  assert.ok(row.includes('id="search-toggle"'), 'the search icon sits in the toolbar row');
+  assert.ok(row.includes('id="search-box"'), 'the box it reveals sits beside it, not in the filter bar');
+
+  for (const call of [
+    'function renderSearch()',
+    'function toggleSearch()',
+    'function clearSearch()',
+    "const open = state.searchOpen === true || state.filters.q.trim() !== '';",
+    'dom.searchBox.hidden = !open;',
+    "dom.searchToggle.setAttribute('aria-expanded', open ? 'true' : 'false');",
+    "dom.searchToggle.classList.toggle('is-active', open);",
+    'state.searchOpen = open;',
+    'if (open) dom.search.focus();',
+    "dom.searchToggle.addEventListener('click', toggleSearch);",
+    'state.filters.q = dom.search.value;',
+    "if (event.key !== 'Escape') return;",
+    'state.searchOpen = false;',
+    'searchOpen: false,',
+    'renderSearch();',
+  ]) {
+    assert.ok(JS.includes(call), `app.js must contain ${call}`);
+  }
+  // A search with words in it is never collapsed out of sight.
+  assert.ok(JS.includes("const open = state.searchOpen === true || state.filters.q.trim() !== '';"),
+    'a live query forces the box open');
+  assert.ok(CSS.includes('.search-box {'), 'the revealed box has its own rule');
+  assert.ok(CSS.includes('.toolbar-row .search-box'), 'the box takes its place in the toolbar row when it opens');
+});
+
+test('the inspector opens on its core rows: the academic and provenance details start closed', () => {
+  for (const call of [
+    "const DISCLOSURE_KEYS = Object.freeze(['academic', 'provenance']);",
+    'function disclosure(key, label, block)',
+    'function provenanceBlock(job)',
+    'function academicBlock(job)',
+    'const open = state.disclosures[key] === true;',
+    "className: 'button disclosure-toggle',",
+    "'aria-expanded': open ? 'true' : 'false',",
+    "'aria-controls': `disclosure-${key}`,",
+    'block.id = `disclosure-${key}`;',
+    'block.hidden = !open;',
+    'const next = state.disclosures[key] !== true;',
+    'if (state.disclosureJob !== job.id) {',
+    'state.disclosures = Object.fromEntries(DISCLOSURE_KEYS.map((key) => [key, false]));',
+    "pane.appendChild(disclosure('academic', 'Academic details', academicBlock(job)));",
+    "pane.appendChild(disclosure('provenance', 'Provenance', provenanceBlock(job)));",
+    'disclosures: {},',
+    'disclosureJob: null,',
+  ]) {
+    assert.ok(JS.includes(call), `app.js must contain ${call}`);
+  }
+  // Both blocks start closed: the map is built false for every key, and a different
+  // record starts over.
+  assert.equal(/\[key, true\]/.test(JS), false, 'no disclosure starts open');
+  // The provenance block is the one that carries the source, the board and the history.
+  for (const row of ["addTextRow(dl, 'Source', SOURCE_LABELS[job.source] ?? job.source);",
+    "addTextRow(dl, 'History', historyLine(state.detail.events));"]) {
+    assert.ok(JS.includes(row), `the provenance block must hold ${row}`);
+  }
+  // The academic rows - state, city and the rest - stay nested in the academic block.
+  assert.ok(JS.includes('for (const column of ACADEMIC_COLUMNS) {'), 'the academic rows are drawn per column');
+  assert.ok(JS.includes('pane.appendChild(fields);') && JS.indexOf('pane.appendChild(fields);') < JS.indexOf('disclosure(\'academic\''),
+    'the core rows come first and the disclosures sit below them');
+
+  assert.ok(CSS.includes('.detail-disclosure {'), 'the disclosure wrapper has its own rule');
+  assert.ok(CSS.includes('.disclosure-toggle {'), 'the disclosure button has its own rule');
+  assert.ok(CSS.includes('.disclosure-toggle[aria-expanded="true"]'), 'an open disclosure is marked');
+  assert.ok(CSS.includes('.disclosure-mark {'), 'the open/closed mark is styled');
 });
 
 test('a Rejected job is archived out of the active list and comes back through the Archive view', () => {

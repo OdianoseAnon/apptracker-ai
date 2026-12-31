@@ -626,12 +626,12 @@ test('TABLE_COLUMNS holds the table columns in order', () => {
   assert.deepEqual(TABLE_COLUMNS.map((column) => column.id), [
     'title', 'board', 'jobUrl', 'posted', 'deadline', 'salary', 'location', 'minYearsExp',
     'isContract', 'optCpt', 'sponsors', 'stage', 'responsibilities',
-    'pis', 'department', 'university', 'expectedStartDate', 'duration', 'extensionRange', 'folder',
-  ]);
+    'pis', 'department', 'university', 'expectedStartDate', 'duration', 'extensionRange',
+  ], 'the folder is provenance, not a column: the Board column is the one board field');
   assert.deepEqual(TABLE_COLUMNS.map((column) => column.label), [
     'Position', 'Board', 'Job Link', 'Posted', 'Deadline', 'Salary', 'Location', 'Exp (yrs)',
     'Contract', 'OPT/CPT', 'Sponsors', 'Stage', 'Responsibilities',
-    'PI(s)', 'Department', 'University', 'Start', 'Duration', 'Extension', 'Folder',
+    'PI(s)', 'Department', 'University', 'Start', 'Duration', 'Extension',
   ]);
 });
 
@@ -818,8 +818,8 @@ test('a Rejected job leaves the active list, stays in storage and answers the Ar
 
   data.jobs[1].sourceBoard = 'linkedin';
   data.jobs[0].sourceBoard = 'linkedin';
-  assert.deepEqual(listBoards(data), [{ board: 'linkedin', count: 1 }], 'the board counts follow the active list');
-  assert.deepEqual(listBoards(data, { archive: 'only' }), [{ board: 'linkedin', count: 1 }]);
+  assert.deepEqual(listBoards(data), [{ board: 'LinkedIn', count: 1 }], 'the board counts follow the active list');
+  assert.deepEqual(listBoards(data, { archive: 'only' }), [{ board: 'LinkedIn', count: 1 }]);
 
   const roundTrip = JSON.parse(toJson(data));
   assert.equal(roundTrip.jobs.find((job) => job.title === 'Turned down').stage, 'rejected',

@@ -100,7 +100,6 @@ export const COLUMN_FILTER_COLUMNS = Object.freeze({
   stage: 'text',
   responsibilities: 'text',
   ...Object.fromEntries(ACADEMIC_COLUMNS.map((column) => [column.id, 'text'])),
-  folder: 'text',
 });
 
 /** The column ids whose cell is one of the academic fields of a record. */
@@ -212,7 +211,6 @@ export function columnFilterValueOf(job, columnId) {
     return typeof row.responsibilities === 'string' ? row.responsibilities : '';
   }
   if (ACADEMIC_COLUMN_IDS.has(columnId)) return academicValuesOf(row)[columnId];
-  if (columnId === 'folder') return typeof row.sourceFolder === 'string' ? row.sourceFolder : '';
   return null;
 }
 

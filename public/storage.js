@@ -37,7 +37,7 @@ import {
   presetBoardLabel,
 } from '../src/domain/boards.js';
 import { annualSalaryOf, SALARY_RANGES, salaryRangeOf, salaryRangeIncludes } from '../src/domain/salary.js';
-import { boardLabelKey } from '../src/domain/boardLabels.js';
+import { boardLabelKey, recordBoardKey, recordBoardLabel } from '../src/domain/boardLabels.js';
 import {
   ACADEMIC_COLUMNS,
   MAX_ACADEMIC_TEXT,
@@ -90,7 +90,6 @@ export const TABLE_COLUMNS = Object.freeze([
   Object.freeze({ id: 'stage', label: 'Stage' }),
   Object.freeze({ id: 'responsibilities', label: 'Responsibilities' }),
   ...ACADEMIC_COLUMNS,
-  Object.freeze({ id: 'folder', label: 'Folder' }),
 ]);
 
 const SOURCES = Object.freeze(['manual', 'brave_bookmarks', 'email_alert']);
@@ -1331,9 +1330,10 @@ function normalizeSalaryRangeFilter(value) {
  *   case and punctuation never matter); `q` looks in the title, company, notes,
  *   source folder and every academic field; `columnFilters` holds one condition
  *   per table column, keyed by column id, and every condition must hold;
- *   `board` is compared on the short board label (`shortBoardLabel`), so the
- *   clean name the dropdown offers finds every job of that board whatever raw
- *   bookmark title the folder gave it
+ *   `board` is compared on the board a record resolves to (`recordBoardLabel`),
+ *   so the clean name the dropdown offers finds every job of that board whatever
+ *   raw bookmark title the folder gave it, and `NBER` finds every role saved in
+ *   the `NBER` bookmark folder whatever site its link points at
  * @returns {Record<string, any>[]}
  * @throws {StoreError} VALIDATION_ERROR for an unknown filter, sort value or column condition
  */
@@ -1376,7 +1376,7 @@ export function listJobs(data, filters = {}) {
     .filter((job) => {
       if (archive === 'only' ? !isArchived(job) : isArchived(job)) return false;
       if (stage !== '' && job.stage !== stage) return false;
-      if (board !== '' && boardLabelKey(job.sourceBoard) !== boardLabelKey(board)) return false;
+      if (board !== '' && recordBoardKey(job) !== boardLabelKey(board)) return false;
       if (folder !== '' && sourceTagOf(job.sourceFolder) !== folderTag) return false;
       if (sponsorship !== null && !sponsorship.includes(job.sponsorshipStatus)) return false;
       if (optCpt !== null && !optCpt.includes(job.optCptStatus)) return false;
@@ -1410,11 +1410,13 @@ export function listJobs(data, filters = {}) {
 }
 
 /**
- * The boards that at least one job is attributed to, with their job counts,
- * A to Z. Labels that differ only by case are one board: the first label seen
- * (in job order) is the one shown. The counts follow the list: active jobs only
- * unless `archive: 'only'` asks for the archive, so a board button never promises
- * more rows than the list shows.
+ * The boards that at least one job belongs to, with their job counts, A to Z.
+ * The board a record belongs to is `recordBoardLabel`: the short form of its
+ * board label, except that every role saved in the `NBER` bookmark folder counts
+ * as the one `NBER` board whatever site its link points at. Labels that differ
+ * only by case are one board: the first label seen (in job order) is shown. The
+ * counts follow the list: active jobs only unless `archive: 'only'` asks for the
+ * archive, so a board option never promises more rows than the list shows.
  * @param {Record<string, any>} data
  * @param {{ archive?: string }} [filters]
  * @returns {{ board: string, count: number }[]}
@@ -1425,7 +1427,7 @@ export function listBoards(data, filters = {}) {
   const counts = new Map();
   for (const job of data.jobs) {
     if (archive === 'only' ? !isArchived(job) : isArchived(job)) continue;
-    const board = normalizeBoardLabel(job.sourceBoard);
+    const board = recordBoardLabel(job);
     if (board === '') continue;
     const key = board.toLowerCase();
     const entry = counts.get(key);

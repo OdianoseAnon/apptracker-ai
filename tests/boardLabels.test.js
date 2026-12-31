@@ -2,7 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   MAX_SHORT_BOARD_CHARS,
+  UNIFIED_BOARD_FOLDER,
   boardLabelKey,
+  recordBoardKey,
+  recordBoardLabel,
   shortBoardLabel,
 } from '../src/domain/boardLabels.js';
 import { createJob, emptyData, listBoards, listJobs, mergeBookmarks } from '../public/storage.js';
@@ -74,10 +77,59 @@ test('listJobs matches the Board filter on the short label while the raw label i
   assert.equal(data.jobs[0].sourceBoard, 'Research Assistant Positions – not at the NBER | NBER',
     'the raw bookmark title stays in the stored record');
   assert.deepEqual(listBoards(data).map((item) => item.board), [
-    'linkedin',
-    'Research Assistant Positions – not at the NBER | NBER',
-    'Search Jobs | U-M Careers',
-  ], 'listBoards still reports the raw labels it always reported');
+    'LinkedIn',
+    'NBER',
+    'U-M Careers',
+  ], 'listBoards reports the short labels the Board dropdown offers');
+});
+
+test('a record saved in the NBER bookmark folder is one NBER board whatever its domain', () => {
+  const data = emptyData();
+  const at = (iso) => iso;
+  createJob(data, {
+    title: 'Interfolio predoc', url: 'https://apply.interfolio.com/101',
+    sourceBoard: 'other', customBoardName: 'Interfolio', sourceFolder: 'NBER',
+  }, at('2026-01-01T00:00:00.000Z'));
+  createJob(data, {
+    title: 'Workday RA', url: 'https://nber.wd1.myworkdayjobs.com/job/102',
+    sourceBoard: 'other', customBoardName: 'Workday', sourceFolder: 'nber',
+  }, at('2026-01-02T00:00:00.000Z'));
+  createJob(data, {
+    title: 'Greenhouse RA', url: 'https://boards.greenhouse.io/nber/jobs/103',
+    sourceBoard: 'other', customBoardName: 'Research Assistant Positions – not at the NBER | NBER',
+    sourceFolder: 'NBER',
+  }, at('2026-01-03T00:00:00.000Z'));
+  createJob(data, {
+    title: 'Unlabelled bookmark', url: 'https://www.nber.org/job-openings/104', sourceBoard: '',
+    sourceFolder: 'NBER',
+  }, at('2026-01-04T00:00:00.000Z'));
+  createJob(data, {
+    title: 'Plain LinkedIn role', url: 'https://www.linkedin.com/jobs/view/1', sourceBoard: 'linkedin',
+  }, at('2026-01-05T00:00:00.000Z'));
+
+  assert.equal(recordBoardLabel(data.jobs[0]), 'NBER', 'the folder wins over the Interfolio board label');
+  assert.equal(recordBoardLabel(data.jobs[1]), 'NBER', 'the folder tag is case-folded');
+  assert.equal(recordBoardLabel(data.jobs[3]), 'NBER', 'a folder record with no board label still has one');
+  assert.equal(recordBoardLabel(data.jobs[4]), 'LinkedIn');
+  assert.equal(recordBoardLabel(null), '');
+  assert.equal(recordBoardLabel({ sourceFolder: 'NBER 2026', sourceBoard: 'linkedin' }), 'LinkedIn',
+    'another folder is not the unified board');
+  assert.equal(recordBoardLabel({ sourceTag: 'nber', sourceBoard: 'workday' }), UNIFIED_BOARD_FOLDER,
+    'a stored source tag is read the same way as the folder');
+  assert.equal(recordBoardKey({ sourceFolder: 'NBER', sourceBoard: '' }), 'nber');
+
+  const nber = listJobs(data, { board: 'NBER' }).map((job) => job.title).sort();
+  assert.deepEqual(nber, ['Greenhouse RA', 'Interfolio predoc', 'Unlabelled bookmark', 'Workday RA'],
+    'Board = NBER returns every role saved in the folder');
+  assert.deepEqual(listJobs(data, { board: 'interfolio' }).map((job) => job.title), [],
+    'a folder record is no longer split out under its own domain board');
+  assert.deepEqual(listJobs(data, { board: 'LinkedIn' }).map((job) => job.title), ['Plain LinkedIn role']);
+  assert.deepEqual(listBoards(data), [
+    { board: 'LinkedIn', count: 1 },
+    { board: 'NBER', count: 4 },
+  ], 'the board counts follow the same resolution the filter uses');
+  assert.equal(data.jobs[0].sourceBoard, 'Interfolio', 'the stored board label is never rewritten');
+  assert.equal(data.jobs[0].sourceFolder, 'NBER', 'the stored folder is kept for the record');
 });
 
 test('a merge keeps the raw board label so search and the exports are unaffected', () => {

@@ -19,9 +19,20 @@
  */
 
 import { normalizeBoardLabel } from './boards.js';
+import { sourceTagOf } from './academicFields.js';
 
 /** Longest short label a chip shows. */
 export const MAX_SHORT_BOARD_CHARS = 28;
+
+/**
+ * The bookmark folder whose roles all belong to ONE board, whatever site the
+ * bookmark's link points at: every role saved in the `NBER` folder is an `NBER`
+ * role, whether the posting itself sits on Interfolio, Workday or Greenhouse.
+ */
+export const UNIFIED_BOARD_FOLDER = 'NBER';
+
+/** The tag that folder is stored under: `NBER` -> `nber`. */
+export const UNIFIED_BOARD_TAG = 'nber';
 
 /**
  * The sources a board label is read for, longest first so "RealAnalystJobs"
@@ -132,4 +143,33 @@ export function shortBoardLabel(raw) {
  */
 export function boardLabelKey(raw) {
   return shortBoardLabel(raw).toLowerCase();
+}
+
+/**
+ * The board one record belongs to, which is what the Board filter, the board
+ * counts and the board chip all read. A record saved in the `NBER` bookmark
+ * folder (`sourceFolder`, or the `sourceTag` the data layer derives from it) is
+ * one `NBER` board whatever its own board label says; every other record keeps
+ * the short form of its own board label. The stored `sourceBoard` is never
+ * rewritten: this is a reading, not a migration.
+ * @param {any} job a stored record, or anything shaped like one
+ * @returns {string} the board label, or "" when the record names no board
+ */
+export function recordBoardLabel(job) {
+  if (job === null || typeof job !== 'object') return '';
+  const folderTag = sourceTagOf(job.sourceFolder);
+  const storedTag = typeof job.sourceTag === 'string' ? job.sourceTag.trim().toLowerCase() : '';
+  if (folderTag === UNIFIED_BOARD_TAG || storedTag === UNIFIED_BOARD_TAG) return UNIFIED_BOARD_FOLDER;
+  return shortBoardLabel(job.sourceBoard);
+}
+
+/**
+ * The key a record's board is compared on: `recordBoardLabel` case-folded, so a
+ * raw board title, the short name the Board dropdown shows and the unified
+ * `NBER` board of a folder record are one board.
+ * @param {any} job a stored record
+ * @returns {string} the comparable key, or "" when the record names no board
+ */
+export function recordBoardKey(job) {
+  return recordBoardLabel(job).toLowerCase();
 }

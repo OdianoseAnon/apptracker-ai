@@ -29,7 +29,6 @@ import {
   isArchived,
   isNewAlert,
   listBoards,
-  listFolders,
   listJobs,
   loadData,
   markAlertReviewed,
@@ -87,9 +86,8 @@ const state = {
   },
   data: emptyData(),
   jobs: [],
+  /** The per-board counts of the list on screen, keyed to the Board filter. */
   boards: [],
-  /** The source folders the Folder filter offers: `{ folder, count }`, A to Z. */
-  folders: [],
   theme: 'light',
   view: 'cards',
   hiddenColumns: new Set(),
@@ -101,6 +99,8 @@ const state = {
   moreFiltersOpen: false,
   /** The ☰ Menu drawer: every secondary action lives behind it. */
   menuOpen: false,
+  /** The search field is collapsed behind its icon until it is asked for. */
+  searchOpen: false,
   /** True while the Archive view (Rejected jobs) is on screen instead of the active list. */
   archiveView: false,
   colWidths: {},
@@ -108,12 +108,18 @@ const state = {
   inspectorOpen: false,
   selectedId: null,
   mode: 'none',
+  /**
+   * The inspector's two disclosure blocks, keyed by `DISCLOSURE_KEYS`: both
+   * start closed, so a record opens on its summary and never on a wall of dashes.
+   */
+  disclosures: {},
+  /** The job whose disclosure state `state.disclosures` holds, so a repaint keeps it. */
+  disclosureJob: null,
   filters: {
     stage: '',
     q: '',
     sort: 'updated_desc',
     board: '',
-    folder: '',
     location: '',
     /** The Location filter's state choice ("", "Remote", "Unknown" or a state code). */
     locationState: '',
@@ -161,7 +167,7 @@ const HIDDEN_COLUMNS_KEY = 'appTracker.hiddenColumns';
  */
 const DEFAULT_HIDDEN_COLUMNS = Object.freeze([
   'posted', 'deadline', 'minYearsExp', 'isContract', 'responsibilities',
-  'pis', 'department', 'university', 'expectedStartDate', 'duration', 'extensionRange', 'folder',
+  'pis', 'department', 'university', 'expectedStartDate', 'duration', 'extensionRange',
 ]);
 
 /** JSON object of `columnId -> px` widths dragged on the table headers. */
@@ -198,7 +204,6 @@ const COLUMN_WIDTHS = Object.freeze({
   expectedStartDate: 100,
   duration: 84,
   extensionRange: 130,
-  folder: 90,
 });
 
 /** Width a column falls back to when COLUMN_WIDTHS has no entry for it. */
@@ -253,7 +258,8 @@ function cacheDom() {
   dom.archiveToggle = document.getElementById('archive-toggle');
   dom.archiveBadge = document.getElementById('archive-badge');
   dom.archiveExit = document.getElementById('archive-exit');
-  dom.importButton = document.getElementById('import-brave');
+  dom.importFormat = document.getElementById('import-format');
+  dom.importRun = document.getElementById('import-run');
   dom.pullAlertsButton = document.getElementById('pull-gmail');
   dom.alertsDialog = document.getElementById('alerts-dialog');
   dom.alertsText = document.getElementById('alerts-text');
@@ -262,19 +268,18 @@ function cacheDom() {
   dom.alertsGmail = document.getElementById('alerts-gmail');
   dom.alertsCancel = document.getElementById('alerts-cancel');
   dom.alertsResetSeen = document.getElementById('alerts-reset-seen');
-  dom.exportJsonButton = document.getElementById('export-json');
-  dom.exportCsvButton = document.getElementById('export-csv');
-  dom.exportPdfButton = document.getElementById('export-pdf');
-  dom.importJsonButton = document.getElementById('import-json');
+  dom.exportFormat = document.getElementById('export-format');
+  dom.exportRun = document.getElementById('export-run');
   dom.importFile = document.getElementById('import-file');
   dom.wipeButton = document.getElementById('wipe-all');
   dom.lastImport = document.getElementById('last-import');
   dom.themeToggle = document.getElementById('theme-toggle');
   dom.banner = document.getElementById('banner');
+  dom.searchToggle = document.getElementById('search-toggle');
+  dom.searchBox = document.getElementById('search-box');
   dom.search = document.getElementById('search');
   dom.stageFilter = document.getElementById('stage-filter');
   dom.boardFilter = document.getElementById('board-filter');
-  dom.folderFilter = document.getElementById('folder-filter');
   dom.sponsorshipFilter = document.getElementById('sponsorship-filter');
   dom.optCptFilter = document.getElementById('optcpt-filter');
   dom.hasSalary = document.getElementById('has-salary');
@@ -293,8 +298,6 @@ function cacheDom() {
   dom.salaryRange = document.getElementById('salary-range');
   dom.moreFiltersButton = document.getElementById('more-filters');
   dom.moreFiltersPanel = document.getElementById('more-filters-panel');
-  dom.boardsPanel = document.getElementById('boards-panel');
-  dom.boardsList = document.getElementById('boards-list');
   dom.listLoading = document.getElementById('list-loading');
   dom.jobsList = document.getElementById('jobs-list');
   dom.listEmpty = document.getElementById('list-empty');
@@ -423,7 +426,6 @@ function columnFiltersActive() {
 function filtersActive() {
   return state.filters.stage !== ''
     || state.filters.board !== ''
-    || state.filters.folder !== ''
     || state.filters.q.trim() !== ''
     || state.filters.location.trim() !== ''
     || state.filters.salaryRange !== ''
@@ -559,10 +561,10 @@ function reportError(error, source = null) {
 
 function renderHeader() {
   renderMenu();
-  dom.importButton.disabled = state.busy.import;
-  dom.importButton.textContent = state.busy.import ? 'Importing…' : 'Import from Brave';
+  dom.importRun.disabled = state.busy.import;
+  dom.importRun.title = state.busy.import ? 'Importing…' : 'Import the chosen format';
+  dom.exportRun.disabled = state.busy.import;
   dom.pullAlertsButton.disabled = state.busy.alerts || state.busy.feed;
-  dom.pullAlertsButton.textContent = state.busy.alerts || state.busy.feed ? 'Pulling…' : 'Pull Alerts';
   const alertTitle = state.feedStatus === 'ready'
     ? 'Fetch the Apps Script alerts feed and add unseen jobs'
     : (state.gmailStatus === 'ready'
@@ -571,7 +573,10 @@ function renderHeader() {
   dom.pullAlertsButton.title = state.feedExportedAt === ''
     ? alertTitle
     : `${alertTitle} · feed exported ${hhmm(state.feedExportedAt)}`;
+  dom.pullAlertsButton.setAttribute('aria-label', state.busy.alerts || state.busy.feed ? 'Pulling alerts' : 'Pull Alerts');
   dom.themeToggle.setAttribute('aria-pressed', state.theme === 'dark' ? 'true' : 'false');
+  dom.themeToggle.setAttribute('aria-label', state.theme === 'dark' ? 'Light mode' : 'Dark mode');
+  dom.themeToggle.title = state.theme === 'dark' ? 'Light mode' : 'Dark mode';
 
   const line = dom.lastImport;
   if (state.lastImport === null) {
@@ -600,9 +605,10 @@ function stageFilterOptions() {
 }
 
 /**
- * The boards the Board dropdown and the Boards panel show, one entry per clean
- * source name: raw bookmark titles that shorten to the same name ("Search Jobs |
- * U-M Careers" and "U-M Careers") are one entry with their counts added up.
+ * The boards the Board dropdown shows, one entry per clean source name: raw
+ * bookmark titles that shorten to the same name ("Search Jobs | U-M Careers" and
+ * "U-M Careers") are one entry with their counts added up, so the option label
+ * carries the count the separate Boards strip used to print.
  * @returns {{ label: string, board: string, count: number }[]} A to Z by label
  */
 function boardGroups() {
@@ -643,16 +649,9 @@ function renderFilters() {
   dom.boardFilter.textContent = '';
   dom.boardFilter.appendChild(el('option', { text: 'All', attrs: { value: '' } }));
   for (const item of boardGroups()) {
-    dom.boardFilter.appendChild(el('option', { text: item.label, attrs: { value: item.label } }));
+    dom.boardFilter.appendChild(el('option', { text: `${item.label} (${item.count})`, attrs: { value: item.label } }));
   }
   dom.boardFilter.value = shortBoardLabel(state.filters.board);
-
-  dom.folderFilter.textContent = '';
-  dom.folderFilter.appendChild(el('option', { text: 'All', attrs: { value: '' } }));
-  for (const item of state.folders) {
-    dom.folderFilter.appendChild(el('option', { text: item.folder, attrs: { value: item.folder } }));
-  }
-  dom.folderFilter.value = state.filters.folder;
 
   dom.sortSelect.textContent = '';
   for (const sort of state.meta.sorts) {
@@ -694,26 +693,58 @@ function renderFilters() {
 }
 
 /**
- * Keep the "More filters" button in step with the filters it hides: a dot marks
- * a hidden filter that is narrowing the list, and the panel follows the toggle.
+ * Keep the "More filters" button in step with the filters it hides: the button
+ * carries the accent marker while a hidden filter is narrowing the list, and the
+ * panel follows the toggle.
  */
 function renderMoreFilters() {
-  dom.moreFiltersButton.textContent = extraFiltersActive() ? 'More filters •' : 'More filters';
+  dom.moreFiltersButton.classList.toggle('is-active', extraFiltersActive());
   dom.moreFiltersButton.setAttribute('aria-expanded', state.moreFiltersOpen ? 'true' : 'false');
   dom.moreFiltersPanel.hidden = !state.moreFiltersOpen;
 }
 
 /**
- * Keep the ☰ Menu drawer and the Archive toggle in step with the state. The
- * drawer is the home of every secondary action (imports, exports, dark mode,
- * delete-all and the Archive), so the header itself keeps only Add job, the menu
- * button and the last-import line.
+ * Keep the ☰ Menu drawer, its icon toggles and the Archive toggle in step with
+ * the state. The drawer is the home of every secondary action (the import and
+ * export groups, Pull Alerts, Dark mode, Delete all data and the Archive), so the
+ * header itself keeps only the menu button and the last-import line.
  */
 function renderMenu() {
   dom.menuToggle.setAttribute('aria-expanded', state.menuOpen ? 'true' : 'false');
   dom.menuDrawer.hidden = !state.menuOpen;
   dom.archiveToggle.setAttribute('aria-pressed', state.archiveView ? 'true' : 'false');
-  dom.archiveToggle.textContent = state.archiveView ? 'Back to active' : 'Archive';
+  const archiveLabel = state.archiveView ? 'Back to active' : 'Archive';
+  dom.archiveToggle.setAttribute('aria-label', archiveLabel);
+  dom.archiveToggle.title = archiveLabel;
+}
+
+/**
+ * Keep the search icon and the box it reveals in step: the box is closed by
+ * default and forced open whenever it holds a query, so an active search is
+ * never hidden behind a collapsed control.
+ */
+function renderSearch() {
+  const open = state.searchOpen === true || state.filters.q.trim() !== '';
+  dom.searchBox.hidden = !open;
+  dom.searchToggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+  dom.searchToggle.classList.toggle('is-active', open);
+}
+
+/** Open or close the search box; closing it takes the query with it. */
+function toggleSearch() {
+  const open = state.searchOpen !== true;
+  state.searchOpen = open;
+  if (!open) clearSearch();
+  renderSearch();
+  if (open) dom.search.focus();
+}
+
+/** Empty the search field and reload the list when it was filtering anything. */
+function clearSearch() {
+  dom.search.value = '';
+  if (state.filters.q === '') return;
+  state.filters.q = '';
+  loadJobs();
 }
 
 function toggleMenu() {
@@ -802,46 +833,13 @@ function toneOf(job) {
 }
 
 /**
- * Show the per-board counts read from the sibling `boards` folder. The panel is
- * hidden while no board is known, so a user without that folder sees no change.
- * The counts cover the list on screen: the active jobs, or the Archive.
- */
-function renderBoards() {
-  dom.boardsList.textContent = '';
-  if (state.boards.length === 0) {
-    dom.boardsPanel.hidden = true;
-    return;
-  }
-  dom.boardsPanel.hidden = false;
-  const current = shortBoardLabel(state.filters.board);
-  for (const item of boardGroups()) {
-    const row = el('li', { className: 'board-row' });
-    const button = el('button', { className: 'board-item', attrs: { type: 'button' } });
-    if (item.label === current) button.setAttribute('aria-current', 'true');
-    if (item.board !== item.label) button.title = item.board;
-    button.appendChild(el('span', { className: 'board-name', text: item.label }));
-    button.appendChild(el('span', { className: 'board-count', text: String(item.count) }));
-    button.addEventListener('click', () => {
-      clearErrorBanner();
-      state.filters.board = current === item.label ? '' : item.label;
-      renderFilters();
-      renderAll();
-      loadJobs();
-    });
-    row.appendChild(button);
-    dom.boardsList.appendChild(row);
-  }
-}
-
-/**
- * Recompute the board panel and the Folder filter from the stored jobs and
- * repaint the filters.
+ * Recompute the per-board counts the Board filter prints in its option labels
+ * from the stored jobs, and repaint the filters. The counts cover the list on
+ * screen: the active jobs, or the Archive.
  */
 function loadBoards() {
   state.boards = listBoards(state.data, { archive: archiveFilter() });
-  state.folders = listFolders(state.data, { archive: archiveFilter() });
   renderFilters();
-  renderBoards();
 }
 
 /**
@@ -921,11 +919,11 @@ function focusHeading() {
 
 function renderAll() {
   renderHeader();
-  renderBoards();
   renderList();
   renderDetail();
   renderBanner();
   renderMoreFilters();
+  renderSearch();
 }
 
 function wireEvents() {
@@ -940,27 +938,33 @@ function wireEvents() {
     closeMenu();
   });
   dom.addButton.addEventListener('click', startNewJob);
-  dom.importButton.addEventListener('click', runImport);
+  dom.importRun.addEventListener('click', runChosenImport);
+  dom.exportRun.addEventListener('click', runChosenExport);
   dom.pullAlertsButton.addEventListener('click', pullAlerts);
   dom.alertsSubmit.addEventListener('click', importAlertsFromDialog);
   dom.alertsGmail.addEventListener('click', pullGmailAlerts);
   dom.alertsCancel.addEventListener('click', closeAlertsDialog);
   dom.alertsResetSeen.addEventListener('click', resetSeenHistory);
-  dom.exportJsonButton.addEventListener('click', exportJson);
-  dom.exportCsvButton.addEventListener('click', exportCsv);
-  dom.exportPdfButton.addEventListener('click', exportPdf);
-  dom.importJsonButton.addEventListener('click', pickImportFile);
   dom.importFile.addEventListener('change', importFileChosen);
   dom.wipeButton.addEventListener('click', wipeAll);
   dom.themeToggle.addEventListener('click', toggleTheme);
+  dom.searchToggle.addEventListener('click', toggleSearch);
   dom.search.addEventListener('input', () => {
     clearErrorBanner();
     state.filters.q = dom.search.value;
+    renderSearch();
     if (searchTimer !== null) clearTimeout(searchTimer);
     searchTimer = setTimeout(() => {
       searchTimer = null;
       loadJobs();
     }, 250);
+  });
+  dom.search.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape') return;
+    event.preventDefault();
+    state.searchOpen = false;
+    clearSearch();
+    renderSearch();
   });
   dom.stageFilter.addEventListener('change', () => {
     clearErrorBanner();
@@ -970,12 +974,6 @@ function wireEvents() {
   dom.boardFilter.addEventListener('change', () => {
     clearErrorBanner();
     state.filters.board = dom.boardFilter.value;
-    renderBoards();
-    loadJobs();
-  });
-  dom.folderFilter.addEventListener('change', () => {
-    clearErrorBanner();
-    state.filters.folder = dom.folderFilter.value;
     loadJobs();
   });
   dom.sortSelect.addEventListener('change', () => {
@@ -1735,15 +1733,6 @@ function academicCell(job, field) {
   return span;
 }
 
-/** @param {any} job @returns {HTMLElement} */
-function folderCell(job) {
-  const value = typeof job.sourceFolder === 'string' ? job.sourceFolder : '';
-  const text = value === '' ? '—' : value;
-  const span = el('span', { className: 'cell-clip', text });
-  span.title = text;
-  return span;
-}
-
 /**
  * The one compact line a card prints when a record is an academic role: the
  * PI(s), the department and the university, then the term it runs for. A record
@@ -1865,7 +1854,6 @@ function cellFor(columnId, job) {
   if (columnId === 'expectedStartDate') return academicCell(job, 'expectedStartDate');
   if (columnId === 'duration') return academicCell(job, 'duration');
   if (columnId === 'extensionRange') return academicCell(job, 'extensionRange');
-  if (columnId === 'folder') return folderCell(job);
   return el('span', { text: '' });
 }
 
@@ -2534,6 +2522,64 @@ function historyLine(events) {
   return events.map((event) => stageLabel(event.toStage)).join(' → ');
 }
 
+/** The keys of the inspector's disclosure blocks, in the order they are drawn. */
+const DISCLOSURE_KEYS = Object.freeze(['academic', 'provenance']);
+
+/**
+ * One disclosure block of the inspector: a plain button that opens a group of
+ * detail on request, so the face of the pane keeps only the core rows. The open
+ * state lives in `state.disclosures`, so a repaint (a save, a stage change) never
+ * slams an open block shut again, and both blocks start closed.
+ * @param {'academic' | 'provenance'} key
+ * @param {string} label
+ * @param {HTMLElement} block
+ * @returns {HTMLElement}
+ */
+function disclosure(key, label, block) {
+  const open = state.disclosures[key] === true;
+  const wrapper = el('section', { className: 'detail-disclosure' });
+  const toggle = el('button', {
+    className: 'button disclosure-toggle',
+    attrs: {
+      type: 'button',
+      'aria-expanded': open ? 'true' : 'false',
+      'aria-controls': `disclosure-${key}`,
+    },
+  });
+  const mark = el('span', { className: 'disclosure-mark', text: open ? '▾' : '▸' });
+  toggle.appendChild(mark);
+  toggle.appendChild(el('span', { className: 'disclosure-label', text: label }));
+  block.id = `disclosure-${key}`;
+  block.hidden = !open;
+  toggle.addEventListener('click', () => {
+    const next = state.disclosures[key] !== true;
+    state.disclosures[key] = next;
+    toggle.setAttribute('aria-expanded', next ? 'true' : 'false');
+    mark.textContent = next ? '▾' : '▸';
+    block.hidden = !next;
+  });
+  wrapper.appendChild(toggle);
+  wrapper.appendChild(block);
+  return wrapper;
+}
+
+/**
+ * The provenance block of the inspector: where the record came from (source,
+ * board, the day it was bookmarked) and the stage history. It is the detail the
+ * user asks for rather than the first thing a record shows.
+ * @param {any} job
+ * @returns {HTMLElement}
+ */
+function provenanceBlock(job) {
+  const dl = el('dl', { className: 'detail-fields provenance-fields' });
+  addTextRow(dl, 'Source', SOURCE_LABELS[job.source] ?? job.source);
+  const board = boardOf(job);
+  if (board !== '') addRow(dl, 'Board', boardValue(job, shortBoardLabel(board) || board));
+  if (job.bookmarkedAt !== null) addTextRow(dl, 'Bookmarked', localDateOf(job.bookmarkedAt));
+  addTextRow(dl, 'History', historyLine(state.detail.events));
+  return dl;
+}
+
 /**
  * The academic block of the inspector: one row per academic column, with a
  * dash where the record states nothing, and the folder the bookmark came from.
@@ -2565,6 +2611,10 @@ function academicBlock(job) {
 /** @param {HTMLElement} pane */
 function renderView(pane) {
   const job = state.detail.job;
+  if (state.disclosureJob !== job.id) {
+    state.disclosureJob = job.id;
+    state.disclosures = Object.fromEntries(DISCLOSURE_KEYS.map((key) => [key, false]));
+  }
 
   pane.appendChild(el('h2', { className: 'detail-title', text: job.title, attrs: { tabindex: '-1' } }));
 
@@ -2609,16 +2659,18 @@ function renderView(pane) {
   }
   addTextRow(fields, 'Notes', job.notes);
   pane.appendChild(fields);
-  if (hasAcademicFields(job)) pane.appendChild(academicBlock(job));
 
   const meta = el('dl', { className: 'detail-fields' });
-  addTextRow(meta, 'Source', SOURCE_LABELS[job.source] ?? job.source);
-  const board = boardOf(job);
-  if (board !== '') addRow(meta, 'Board', boardValue(job, shortBoardLabel(board) || board));
   if (isArchived(job)) addTextRow(meta, 'Archive', 'Archived - kept, but out of the active list until it is restored');
-  if (job.bookmarkedAt !== null) addTextRow(meta, 'Bookmarked', localDateOf(job.bookmarkedAt));
-  addTextRow(meta, 'History', historyLine(state.detail.events));
-  pane.appendChild(meta);
+  if (meta.childElementCount > 0) pane.appendChild(meta);
+
+  // Summary first, detail on demand: the academic block and the provenance block
+  // sit behind two disclosure rows that start closed, so a record opens on its
+  // core rows and never on a wall of dashes.
+  if (hasAcademicFields(job)) {
+    pane.appendChild(disclosure('academic', 'Academic details', academicBlock(job)));
+  }
+  pane.appendChild(disclosure('provenance', 'Provenance', provenanceBlock(job)));
 
   const actions = el('div', { className: 'detail-actions' });
   const editButton = el('button', { className: 'button', text: 'Edit', attrs: { type: 'button' } });
@@ -3343,6 +3395,18 @@ function downloadFile(name, text, type) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+/**
+ * Run the import the drawer's format select asks for: Brave bookmarks - the
+ * default, so the common path stays one click - or a JSON backup from disk.
+ */
+function runChosenImport() {
+  if (dom.importFormat.value === 'json') {
+    pickImportFile();
+    return;
+  }
+  runImport();
+}
+
 async function runImport() {
   if (state.busy.import) return;
   clearErrorBanner();
@@ -3777,6 +3841,17 @@ function resetSeenHistory() {
   resetSeenAlerts(state.data);
   persist();
   showBanner(`Seen-alert history reset (${count} entries forgotten).`, 'info');
+}
+
+/**
+ * Download the export the drawer's format select asks for, reusing the three
+ * export functions below unchanged.
+ */
+function runChosenExport() {
+  const format = dom.exportFormat.value;
+  if (format === 'csv') exportCsv();
+  else if (format === 'pdf') exportPdf();
+  else exportJson();
 }
 
 /** Download every stored job and stage event as a JSON backup. */
