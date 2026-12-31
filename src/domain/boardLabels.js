@@ -35,6 +35,18 @@ export const UNIFIED_BOARD_FOLDER = 'NBER';
 export const UNIFIED_BOARD_TAG = 'nber';
 
 /**
+ * The board every manual bookmark of the Brave `jobs` folder belongs to: the
+ * vetted roles the user saved on purpose, kept apart from the raw alerts an
+ * email or a feed pulled in. A role bookmarked out of an alert is promoted into
+ * this board by `mergeBookmarks`, and the duplicate alert row is dropped, so
+ * the board only ever lists roles the user chose.
+ */
+export const CONFERENCE_BOARD_LABEL = 'conference';
+
+/** The tag the `jobs` folder's own name turns into: `jobs` -> `jobs`. */
+export const JOBS_BOOKMARK_FOLDER_TAG = 'jobs';
+
+/**
  * The sources a board label is read for, longest first so "RealAnalystJobs"
  * wins over any shorter name inside it. Each entry is one known job board or
  * institutional careers site and the spelling its chip shows.
@@ -146,11 +158,31 @@ export function boardLabelKey(raw) {
 }
 
 /**
+ * True when a record is a manual bookmark of the Brave `jobs` folder: it came
+ * in as a bookmark (`source`), it is not a raw alert the user never opened, and
+ * the folder it was filed in is the plain `jobs` folder (or, for a record saved
+ * before folders were stored, no folder at all). Those are the roles the user
+ * vetted by hand, so they are the `conference` board. A record whose board the
+ * user chose by hand keeps that choice.
+ * @param {any} job a stored record, or anything shaped like one
+ * @returns {boolean}
+ */
+export function isJobsFolderBookmark(job) {
+  if (job === null || typeof job !== 'object') return false;
+  if (job.source !== 'brave_bookmarks') return false;
+  if (job.ingestOrigin === 'email_alert') return false;
+  const folderTag = sourceTagOf(job.sourceFolder);
+  return folderTag === '' || folderTag === JOBS_BOOKMARK_FOLDER_TAG;
+}
+
+/**
  * The board one record belongs to, which is what the Board filter, the board
  * counts and the board chip all read. A record saved in the `NBER` bookmark
  * folder (`sourceFolder`, or the `sourceTag` the data layer derives from it) is
- * one `NBER` board whatever its own board label says; every other record keeps
- * the short form of its own board label. The stored `sourceBoard` is never
+ * one `NBER` board whatever its own board label says; a role bookmarked by hand
+ * in the `jobs` folder is the `conference` board, unless the user picked its
+ * board by hand; every other record - a raw alert, a hand-added job - keeps the
+ * short form of its own board label. The stored `sourceBoard` is never
  * rewritten: this is a reading, not a migration.
  * @param {any} job a stored record, or anything shaped like one
  * @returns {string} the board label, or "" when the record names no board
@@ -160,6 +192,7 @@ export function recordBoardLabel(job) {
   const folderTag = sourceTagOf(job.sourceFolder);
   const storedTag = typeof job.sourceTag === 'string' ? job.sourceTag.trim().toLowerCase() : '';
   if (folderTag === UNIFIED_BOARD_TAG || storedTag === UNIFIED_BOARD_TAG) return UNIFIED_BOARD_FOLDER;
+  if (job.sourceBoardManual !== true && isJobsFolderBookmark(job)) return CONFERENCE_BOARD_LABEL;
   return shortBoardLabel(job.sourceBoard);
 }
 

@@ -5,13 +5,17 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   ALL_FIELD_TERMS,
+  BM25_B,
+  BM25_K1,
   DEFAULT_TOP_CHUNKS,
+  PARSE_STATUS_JS_SHELL,
   PARSE_STATUS_OK,
   PARSE_STATUS_UNMATCHED,
   chunkMarkdown,
   createRetrievalAdapter,
   extractAcademicFields,
   filenameHintOf,
+  looksLikeJsShell,
   personsIn,
   scoreChunks,
   topChunksOf,
@@ -148,6 +152,76 @@ test('createRetrievalAdapter is local TF-IDF by default and falls back to it whe
   });
   const fallback = await broken.rank(chunks, ALL_FIELD_TERMS, DEFAULT_TOP_CHUNKS);
   assert.ok(fallback.length > 0, 'a failing endpoint falls back to the local score');
+});
+
+test('a JavaScript shell is labelled js-shell instead of unmatched', () => {
+  const interfolio = 'Research Assistant\n{{$ctrl.job.title}}\n{{$ctrl.job.department}}\nLoading';
+  const people = 'Enable JavaScript to view this page.';
+  const peopleSoft = 'Loading… Please wait';
+  const peopleSoftError = 'An error has occurred.';
+  const prose = 'We are hiring a barista in the downtown cafe. Apply today.';
+
+  for (const text of [interfolio, people, peopleSoft, peopleSoftError]) {
+    assert.equal(looksLikeJsShell(text), true, `a shell page is recognised: ${text}`);
+    const result = extractAcademicFields({ markdown: text });
+    assert.deepEqual(result.fields, {});
+    assert.equal(result.parseStatus, PARSE_STATUS_JS_SHELL, text);
+  }
+  assert.equal(PARSE_STATUS_JS_SHELL, 'js-shell');
+  assert.equal(looksLikeJsShell(prose), false, 'a page that simply names no PI stays a plain page');
+  assert.equal(extractAcademicFields({ markdown: prose }).parseStatus, PARSE_STATUS_UNMATCHED);
+  assert.equal(looksLikeJsShell(''), false);
+  assert.equal(looksLikeJsShell(null), false);
+  assert.equal(looksLikeJsShell('2026'), false, 'a bare number is not a shell');
+});
+
+test('BM25 scores a short chunk that names the term above a long one that mentions it once', () => {
+  assert.equal(BM25_K1 > 0, true);
+  assert.equal(BM25_B > 0 && BM25_B < 1, true);
+  const filler = Array.from({ length: 80 }, (_, index) => `word${index}`).join(' ');
+  const chunks = [
+    { index: 0, text: `Boilerplate ${filler} and one mention of Georgetown University.` },
+    { index: 1, text: 'The lab sits at Georgetown University.' },
+  ];
+  const scores = scoreChunks(chunks, ['Georgetown University']);
+  assert.ok(scores[1] > scores[0], `the short, focused chunk wins (${scores.join(' vs ')})`);
+  assert.equal(topChunksOf(chunks, ['Georgetown University'], 1)[0].index, 1);
+
+  const repeated = [
+    { index: 0, text: 'Duration: one year. The appointment is for one year.' },
+    { index: 1, text: 'The lab studies markets.' },
+  ];
+  const filled = scoreChunks(repeated, ['duration', 'appointment']);
+  assert.ok(filled[0] > filled[1], 'the chunk that carries the words scores, the other stays at zero');
+  assert.equal(filled[1], 0);
+  assert.equal(scoreChunks([], ['term']).length, 0);
+  assert.deepEqual(scoreChunks(chunks, []), [0, 0]);
+});
+
+test('chunkMarkdown keeps a Markdown heading with the section it introduces', () => {
+  const markdown = [
+    'Research Assistant Position',
+    '',
+    '## The lab',
+    'The lab is led by Professor Jane Doe.',
+    '## Qualifications',
+    'A bachelor degree in economics.',
+    '## Start',
+    'Start date: Fall 2026.',
+  ].join('\n');
+  const chunks = chunkMarkdown(markdown);
+  const lab = chunks.find((chunk) => chunk.text.includes('## The lab'));
+  assert.ok(lab !== undefined, 'the heading opens a chunk of its own section');
+  assert.equal(lab.heading, 'The lab');
+  assert.ok(lab.text.includes('Professor Jane Doe'), 'the lines the heading introduces travel with it');
+  assert.equal(lab.text.includes('Qualifications'), false, 'the next section is its own chunk');
+
+  const result = extractAcademicFields({ markdown });
+  assert.deepEqual(result.fields.pis, ['Jane Doe']);
+  assert.equal(result.fields.expectedStartDate, 'Fall 2026');
+  assert.ok(result.chunkSnippet.length > 0 && result.chunkSnippet.length <= 200,
+    'the highest-scoring chunk is kept as a short preview');
+  assert.equal(result.chunkSnippet.includes('\n'), false, 'the preview is single spaced');
 });
 
 test('a ranked chunk list from the retrieval hook is read by pass 3', () => {

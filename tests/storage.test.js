@@ -432,7 +432,7 @@ test('coerceData drops unusable rows and duplicates, then repairs the counters',
   assert.deepEqual(data.events.map((event) => event.id), [1]);
   assert.equal(data.nextEventId, 2);
   assert.deepEqual(data.lastImport, {
-    startedAt: T2, status: 'failed', found: 2, inserted: 0, skipped: 0, attributed: 0,
+    startedAt: T2, status: 'failed', found: 2, inserted: 0, skipped: 0, attributed: 0, promoted: 0, removed: 0,
   });
 });
 

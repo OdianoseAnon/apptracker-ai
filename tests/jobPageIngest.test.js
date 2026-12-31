@@ -13,6 +13,7 @@ import {
   salaryFactsOf,
   shortSalaryOf,
 } from '../src/import/jobPageIngest.js';
+import { cachedMarkdownOf, clearMarkdownCache } from '../src/import/markdownCache.js';
 
 /** A posting page with the facts scattered among nav chrome. */
 const PAGE = [
@@ -148,10 +149,11 @@ test('ingestJobPage fetches once, keeps the facts and hands back no HTML', async
   assert.equal(result.authorization.length, 2);
   assert.deepEqual(
     Object.keys(result).sort(),
-    ['academic', 'authorization', 'board', 'markdownChars', 'ok', 'parseConfidence', 'parseStatus', 'reason',
-      'salaryMax', 'salaryMin', 'salaryRange', 'snippet', 'source', 'url'],
+    ['academic', 'authorization', 'board', 'fromCache', 'markdownChars', 'ok', 'parseConfidence', 'parseStatus',
+      'reason', 'salaryMax', 'salaryMin', 'salaryRange', 'snippet', 'source', 'url'],
   );
   assert.equal(result.source, 'html');
+  assert.equal(result.fromCache, false, 'a page read for the first time came off the network');
   assert.equal(result.markdownChars > 0, true, 'the page was normalised to Markdown before it was parsed');
   assert.equal(result.parseStatus, 'unmatched');
   assert.equal(JSON.stringify(result).includes('<'), false, 'no markup leaves the function');
@@ -313,4 +315,59 @@ test('ingestJobPages keeps a batch inside the concurrency ceiling and reports ea
 
   const gentle = await ingestJobPages(urls.slice(0, 2), { fetch: fakeFetch, concurrency: 1 });
   assert.deepEqual(gentle.map((entry) => entry.ok), [true, true], 'one at a time still answers every link');
+});
+
+test('a re-parse reads the cached Markdown instead of fetching the page again', async () => {
+  clearMarkdownCache();
+  const calls = [];
+  const fakeFetch = async (url) => {
+    calls.push(url);
+    return { ok: true, status: 200, headers: { get: () => 'text/html' }, text: async () => PAGE };
+  };
+  const url = 'https://acme.example/careers/cached-analyst';
+
+  const first = await ingestJobPage(url, { fetch: fakeFetch });
+  assert.equal(first.fromCache, false, 'a page read for the first time came off the network');
+  assert.equal(calls.length, 1);
+  assert.equal(cachedMarkdownOf(url) !== null, true, 'the Markdown is kept for a second pass');
+
+  const second = await ingestJobPage(url, { fetch: fakeFetch, preferCache: true });
+  assert.equal(calls.length, 1, 'the cached pass made no request');
+  assert.equal(second.fromCache, true);
+  assert.equal(second.ok, true);
+  assert.equal(second.salaryRange, first.salaryRange, 'the cached text gives the same facts');
+  assert.equal(second.parseStatus, first.parseStatus);
+  assert.equal(second.source, 'html', 'the cached entry remembers what it was read from');
+
+  const fresh = await ingestJobPage(url, { fetch: fakeFetch });
+  assert.equal(calls.length, 2, 'a plain read still fetches, so a pull sees a changed page');
+
+  const cold = await ingestJobPage('https://acme.example/careers/never-read-anywhere', {
+    fetch: fakeFetch, preferCache: true,
+  });
+  assert.equal(cold.fromCache, false, 'a link nobody has read yet goes to the network');
+  assert.equal(calls.length, 3);
+
+  const batch = await ingestJobPages([url], { fetch: async () => { throw new Error('never called'); }, preferCache: true });
+  assert.equal(batch[0].fromCache, true, 'a batch asked for the cache answers without a fetch');
+});
+
+test('ingestJobPage labels a JavaScript shell page as js-shell', async () => {
+  clearMarkdownCache();
+  const shell = '<html><body><div id="app">Loading…</div></body></html>';
+  const result = await ingestJobPage('https://acme.example/careers/shell-page', {
+    fetch: async () => ({ ok: true, status: 200, headers: { get: () => 'text/html' }, text: async () => shell }),
+  });
+  assert.equal(result.ok, true, 'the page answered');
+  assert.equal(result.parseStatus, 'js-shell', 'the shell says why the fields are blank');
+  assert.deepEqual(result.academic, {});
+  assert.equal(result.salaryRange, '');
+
+  const interfolio = '<html><body><h1>Research Assistant</h1><p>{{$ctrl.job.title}}</p></body></html>';
+  const bindings = await ingestJobPage('https://apply.interfolio.com/999999', {
+    fetch: async () => ({ ok: true, status: 200, headers: { get: () => 'text/html' }, text: async () => interfolio }),
+  });
+  assert.equal(bindings.parseStatus, 'js-shell', 'an unfilled template is a shell, not a plain miss');
+  assert.equal(bindings.board, '', 'a host that names no known board still reports none');
+  assert.ok(bindings.snippet.includes('{{$ctrl'), 'the template text that was read is kept as the preview');
 });

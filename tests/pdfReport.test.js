@@ -197,6 +197,30 @@ test('a parenthesis is escaped and a link that is not http or https is never pri
   }
 });
 
+test('only an https link becomes a URI annotation, and private fields never reach the file', () => {
+  const insecure = textOf(buildPdfReport([{ ...ROLE, url: 'http://acme.example/roles/9' }], { date: '2026-01-02' }));
+  assert.equal(insecure.includes('/Subtype /Link'), false, 'an http posting carries no unencrypted URI');
+  assert.equal(insecure.includes('http://'), false, 'the scheme is never written');
+  assert.equal(insecure.includes('acme.example/roles'), true, 'its label still prints in the Role link column');
+
+  const secure = textOf(buildPdfReport([{ ...ROLE }], { date: '2026-01-02' }));
+  assert.equal(secure.includes(`/URI (${ROLE.url})`), true);
+  assert.equal(secure.includes('http://'), false, 'every annotation is an https link');
+
+  const privateFields = textOf(buildPdfReport([{
+    ...ROLE,
+    notes: 'SECRET NOTE about salary expectations',
+    sponsorEvidence: 'SECRET EVIDENCE sentence',
+    salary: '$123,456',
+    sourceBoard: 'conference',
+    id: 7,
+    createdAt: '2026-01-01T00:00:00.000Z',
+  }], { date: '2026-01-02' }));
+  for (const gone of ['SECRET', '123,456', 'conference', '2026-01-01T00:00:00']) {
+    assert.equal(privateFields.includes(gone), false, `the report never prints ${gone}`);
+  }
+});
+
 test('a long list breaks pages, repeats the header and numbers every page', () => {
   const roles = Array.from({ length: 90 }, (unused, index) => ({ ...ROLE, title: `Role ${index + 1}` }));
   const report = buildPdfReport(roles, { date: '2026-01-02' });

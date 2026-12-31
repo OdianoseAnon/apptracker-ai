@@ -65,7 +65,7 @@ import {
   locationValueOf,
   usCitiesOf,
 } from './src/domain/usLocations.js';
-import { shortBoardLabel } from './src/domain/boardLabels.js';
+import { recordBoardLabel, shortBoardLabel } from './src/domain/boardLabels.js';
 
 /** Wording for the parse status a posting fetch records, for the inspector and tooltips. */
 const PARSE_STATUS_LABELS = Object.freeze({
@@ -73,6 +73,7 @@ const PARSE_STATUS_LABELS = Object.freeze({
   unmatched: 'No field matched',
   'no-text-pdf': 'PDF has no text',
   'fetch-failed': 'Fetch failed',
+  'js-shell': 'JavaScript-only page',
 });
 
 const state = {
@@ -141,7 +142,7 @@ const state = {
   draft: null,
   status: null,
   titleError: false,
-  busy: { import: false, save: false, delete: false, stage: false, alerts: false, feed: false },
+  busy: { import: false, save: false, delete: false, stage: false, alerts: false, feed: false, reparse: false },
   /** Last known state of the optional Gmail pull: 'unknown' | 'ready' | 'not-configured' | 'auth-required'. */
   gmailStatus: 'unknown',
   /** Last known state of the Apps Script alerts feed: 'unknown' | 'ready' | 'not-configured' | 'failed'. */
@@ -248,6 +249,9 @@ const FEED_STALE_HOURS = 12;
  */
 const JOB_PAGE_BATCH = 12;
 
+/** Most links one Re-parse view click reads, so a long list stays a few batches. */
+const MAX_REPARSE_URLS = 48;
+
 
 function cacheDom() {
   dom.layout = document.getElementById('layout');
@@ -276,6 +280,7 @@ function cacheDom() {
   dom.themeToggle = document.getElementById('theme-toggle');
   dom.banner = document.getElementById('banner');
   dom.searchToggle = document.getElementById('search-toggle');
+  dom.reparseView = document.getElementById('reparse-view');
   dom.searchBox = document.getElementById('search-box');
   dom.search = document.getElementById('search');
   dom.stageFilter = document.getElementById('stage-filter');
@@ -564,6 +569,7 @@ function renderHeader() {
   dom.importRun.disabled = state.busy.import;
   dom.importRun.title = state.busy.import ? 'Importing…' : 'Import the chosen format';
   dom.exportRun.disabled = state.busy.import;
+  renderReparse();
   dom.pullAlertsButton.disabled = state.busy.alerts || state.busy.feed;
   const alertTitle = state.feedStatus === 'ready'
     ? 'Fetch the Apps Script alerts feed and add unseen jobs'
@@ -716,6 +722,19 @@ function renderMenu() {
   const archiveLabel = state.archiveView ? 'Back to active' : 'Archive';
   dom.archiveToggle.setAttribute('aria-label', archiveLabel);
   dom.archiveToggle.title = archiveLabel;
+}
+
+/**
+ * Keep the toolbar's Re-parse button in step with the run in flight: it is
+ * disabled and marked busy while POST /api/imports/job-pages is answering, so
+ * one click cannot ask for the same batch twice.
+ */
+function renderReparse() {
+  dom.reparseView.disabled = state.busy.reparse;
+  dom.reparseView.classList.toggle('is-busy', state.busy.reparse);
+  const label = state.busy.reparse ? 'Re-parsing the roles on screen' : 'Re-parse the roles on screen';
+  dom.reparseView.setAttribute('aria-label', label);
+  dom.reparseView.title = label;
 }
 
 /**
@@ -949,6 +968,7 @@ function wireEvents() {
   dom.wipeButton.addEventListener('click', wipeAll);
   dom.themeToggle.addEventListener('click', toggleTheme);
   dom.searchToggle.addEventListener('click', toggleSearch);
+  dom.reparseView.addEventListener('click', reparseView);
   dom.search.addEventListener('input', () => {
     clearErrorBanner();
     state.filters.q = dom.search.value;
@@ -1591,7 +1611,7 @@ function parseReportText(job) {
 /** @param {any} job @returns {HTMLElement} */
 function boardCell(job) {
   const presets = boardPresetsOf(state.meta).filter((preset) => preset.key !== 'other');
-  const current = boardOf(job);
+  const current = recordBoardLabel(job);
   const manualKey = boardChoiceFromJob(job, boardPresetsOf(state.meta));
   const options = [{ value: '', label: '—' }];
   for (const preset of presets) options.push({ value: preset.key, label: shortBoardLabel(preset.label) });
@@ -2237,7 +2257,7 @@ function renderRow(job) {
   const line2 = el('span', { className: 'row-line2' });
   line2.appendChild(el('span', { className: 'row-company', text: rowCompany(job) }));
   line2.appendChild(stageBadge(job.stage));
-  const board = boardOf(job);
+  const board = recordBoardLabel(job);
   if (board !== '') line2.appendChild(boardBadge(board));
   if (isNewAlert(job)) line2.appendChild(el('span', { className: 'badge badge-new-alert', text: 'New alert' }));
 
@@ -2573,7 +2593,7 @@ function disclosure(key, label, block) {
 function provenanceBlock(job) {
   const dl = el('dl', { className: 'detail-fields provenance-fields' });
   addTextRow(dl, 'Source', SOURCE_LABELS[job.source] ?? job.source);
-  const board = boardOf(job);
+  const board = recordBoardLabel(job);
   if (board !== '') addRow(dl, 'Board', boardValue(job, shortBoardLabel(board) || board));
   if (job.bookmarkedAt !== null) addTextRow(dl, 'Bookmarked', localDateOf(job.bookmarkedAt));
   addTextRow(dl, 'History', historyLine(state.detail.events));
@@ -2666,13 +2686,29 @@ function renderView(pane) {
 
   // Summary first, detail on demand: the academic block and the provenance block
   // sit behind two disclosure rows that start closed, so a record opens on its
-  // core rows and never on a wall of dashes.
-  if (hasAcademicFields(job)) {
+  // core rows and never on a wall of dashes. A row whose posting was parsed
+  // carries the report of that read, so it opens the academic block even when
+  // the page named no academic field - the report says why the fields are blank.
+  if (hasAcademicFields(job) || typeof job.parseStatus === 'string' && job.parseStatus !== '') {
     pane.appendChild(disclosure('academic', 'Academic details', academicBlock(job)));
   }
   pane.appendChild(disclosure('provenance', 'Provenance', provenanceBlock(job)));
 
   const actions = el('div', { className: 'detail-actions' });
+  if (typeof job.url === 'string' && job.url !== '') {
+    const reparseButton = el('button', {
+      className: 'button reparse-button',
+      text: state.busy.reparse ? 'Re-parsing…' : 'Re-parse',
+      attrs: {
+        type: 'button',
+        title: 'Read the posting page again and fill in any field it states',
+        'aria-label': `Re-parse ${job.title} from its posting page`,
+      },
+    });
+    reparseButton.disabled = state.busy.reparse;
+    reparseButton.addEventListener('click', () => reparseJob(job));
+    actions.appendChild(reparseButton);
+  }
   const editButton = el('button', { className: 'button', text: 'Edit', attrs: { type: 'button' } });
   editButton.addEventListener('click', startEdit);
   const deleteButton = el('button', {
@@ -2980,7 +3016,7 @@ function boardField() {
   wrapper.appendChild(select);
   if (state.mode === 'edit' && state.detail !== null) {
     const job = state.detail.job;
-    const current = boardOf(job);
+    const current = recordBoardLabel(job);
     if (job.sourceBoardManual !== true && current !== '') {
       wrapper.appendChild(el('p', {
         className: 'field-hint',
@@ -3407,6 +3443,24 @@ function runChosenImport() {
   runImport();
 }
 
+/**
+ * One short banner line for a bookmark import: the roles inserted, the alerts
+ * the user has now bookmarked and that were promoted into the conference board,
+ * and the duplicate alert rows dropped on the way.
+ * @param {{ found: number, inserted: number, skipped: number, promoted?: number, removed?: number }} run
+ * @returns {string}
+ */
+function bookmarkRunMessage(run) {
+  const promoted = Number.isFinite(run?.promoted) ? run.promoted : 0;
+  const removed = Number.isFinite(run?.removed) ? run.removed : 0;
+  const parts = [
+    `Imported ${run.inserted} new ${run.inserted === 1 ? 'job' : 'jobs'} from ${run.found} bookmarks (${run.skipped} skipped)`,
+  ];
+  if (promoted > 0) parts.push(`promoted ${promoted} bookmarked ${promoted === 1 ? 'role' : 'roles'} into conference`);
+  if (removed > 0) parts.push(`removed ${removed} duplicate ${removed === 1 ? 'alert' : 'alerts'}`);
+  return `${parts.join(', ')}.`;
+}
+
 async function runImport() {
   if (state.busy.import) return;
   clearErrorBanner();
@@ -3420,6 +3474,7 @@ async function runImport() {
     state.busy.import = false;
     const run = {
       startedAt: new Date().toISOString(), status: 'failed', found: 0, inserted: 0, skipped: 0, attributed: 0,
+      promoted: 0, removed: 0,
     };
     state.data.lastImport = run;
     state.lastImport = run;
@@ -3434,10 +3489,10 @@ async function runImport() {
   state.busy.import = false;
   state.lastImport = run;
   persist();
-  if (run.inserted === 0) {
+  if (run.inserted === 0 && Number.isFinite(run.promoted) && run.promoted === 0) {
     showBanner(`No new jobs. ${run.found} bookmarks checked, all already tracked.`, 'info');
   } else {
-    showBanner(`Imported ${run.inserted} new jobs from ${run.found} bookmarks (${run.skipped} skipped).`, 'info');
+    showBanner(bookmarkRunMessage(run), 'info');
   }
   loadBoards();
   loadJobs();
@@ -3582,30 +3637,43 @@ function pageFillNote(filled) {
 }
 
 /**
- * Read the posting pages of the rows a pull just inserted through
- * POST /api/imports/job-pages and fill in the fields a row still has empty. The
- * links go out in batches of at most JOB_PAGE_BATCH, and a page that answers
- * 403 or runs out of time, or a server that cannot be reached, only leaves that
- * row as the alert described it - the merge that already happened is never
- * undone, and the other pages in the batch still answer.
+ * Hand posting links to POST /api/imports/job-pages in batches of at most
+ * JOB_PAGE_BATCH and hand back every answer as one list. A batch the server
+ * refuses, or that cannot be reached, answers nothing for its rows, and every
+ * other batch still answers.
+ * @param {string[]} urls the links to read, without repeats
+ * @returns {Promise<any[]>} the `results` of the route, one entry per link
+ */
+async function readPostingPages(urls) {
+  const list = Array.isArray(urls) ? urls.filter((url) => typeof url === 'string' && url !== '') : [];
+  const results = [];
+  for (let start = 0; start < list.length; start += JOB_PAGE_BATCH) {
+    const batch = list.slice(start, start + JOB_PAGE_BATCH);
+    try {
+      const answer = await postJson('/api/imports/job-pages', { urls: batch });
+      if (answer !== null && typeof answer === 'object' && Array.isArray(answer.results)) {
+        for (const entry of answer.results) results.push(entry);
+      }
+    } catch {
+      // the merge stands, and a page nobody could read contributes nothing
+    }
+  }
+  return results;
+}
+
+/**
+ * Read the posting pages of the rows a pull just inserted and fill in the
+ * fields a row still has empty. A page that answers 403 or runs out of time,
+ * or a server that cannot be reached, only leaves that row as the alert
+ * described it - the merge that already happened is never undone, and the other
+ * pages in the batch still answer.
  * @param {string[]} urls the links to read
  * @returns {Promise<number>} how many rows were filled in
  */
 async function fillInFromPostingPages(urls) {
-  const list = Array.isArray(urls) ? urls.filter((url) => typeof url === 'string' && url !== '') : [];
-  if (list.length === 0) return 0;
-  let updated = 0;
-  for (let start = 0; start < list.length; start += JOB_PAGE_BATCH) {
-    const batch = list.slice(start, start + JOB_PAGE_BATCH);
-    let results = [];
-    try {
-      const answer = await postJson('/api/imports/job-pages', { urls: batch });
-      results = answer !== null && typeof answer === 'object' && Array.isArray(answer.results) ? answer.results : [];
-    } catch {
-      continue; // the merge stands, and a page nobody could read contributes nothing
-    }
-    updated += applyJobPageFacts(state.data, results).updated;
-  }
+  const results = await readPostingPages(urls);
+  if (results.length === 0) return 0;
+  const updated = applyJobPageFacts(state.data, results).updated;
   if (updated > 0) {
     persist();
     loadBoards();
@@ -3613,6 +3681,112 @@ async function fillInFromPostingPages(urls) {
     renderHeader();
   }
   return updated;
+}
+
+/**
+ * Re-read the posting pages of the links given and fill in what the extractor
+ * can read today. The server re-parses the Markdown it already cached first, so
+ * a second pass over a row costs no download, and only a link nobody has read
+ * yet goes back to the network. Fields a row already states are never
+ * overwritten - only a blank one is filled - and nothing is saved until a row
+ * changed.
+ * @param {string[]} urls the links to re-read
+ * @returns {Promise<{ matched: number, filled: number, statuses: Record<string, number> }>}
+ *   how many rows a result named, how many of them changed, and how many rows
+ *   answered each parse status
+ */
+async function reparsePostingPages(urls) {
+  const list = [...new Set((Array.isArray(urls) ? urls : []).filter((url) => typeof url === 'string' && url !== ''))];
+  const statuses = {};
+  const results = await readPostingPages(list);
+  for (const entry of results) {
+    const status = entry !== null && typeof entry === 'object' && typeof entry.parseStatus === 'string'
+      ? entry.parseStatus
+      : '';
+    if (status !== '') statuses[status] = (statuses[status] ?? 0) + 1;
+  }
+  const outcome = applyJobPageFacts(state.data, results);
+  if (outcome.updated > 0) {
+    persist();
+    loadBoards();
+    loadJobs();
+    renderHeader();
+  }
+  return { matched: outcome.matched, filled: outcome.updated, statuses };
+}
+
+/**
+ * One short banner line for a re-parse run: how many roles were read, how many
+ * gained a field, and why the rest stayed blank.
+ * @param {{ matched: number, filled: number, statuses: Record<string, number> }} report
+ * @returns {string}
+ */
+function reparseNote(report) {
+  const matched = Number.isFinite(report?.matched) ? report.matched : 0;
+  if (matched === 0) return 'No posting page was re-read.';
+  const filled = Number.isFinite(report?.filled) ? report.filled : 0;
+  const parts = [`Re-parsed ${matched} ${matched === 1 ? 'role' : 'roles'}`];
+  parts.push(filled > 0 ? `filled in ${filled}` : 'nothing new to fill in');
+  const reasons = Object.entries(report?.statuses ?? {})
+    .filter(([, count]) => Number.isFinite(count) && count > 0)
+    .map(([status, count]) => `${PARSE_STATUS_LABELS[status] ?? status} ${count}`);
+  if (reasons.length > 0) parts.push(reasons.join(', '));
+  return `${parts.join(' · ')}.`;
+}
+
+/**
+ * The posting links of the rows on screen, without repeats, capped at
+ * MAX_REPARSE_URLS so one click never asks the server for a long list.
+ * @returns {string[]}
+ */
+function onScreenUrls() {
+  const urls = [];
+  for (const job of state.jobs) {
+    const url = job !== null && typeof job === 'object' ? job.url : '';
+    if (typeof url === 'string' && url !== '' && !urls.includes(url)) urls.push(url);
+    if (urls.length >= MAX_REPARSE_URLS) break;
+  }
+  return urls;
+}
+
+/**
+ * Re-parse every role on screen through POST /api/imports/job-pages: the links
+ * go out in batches, the answers fill the blank fields of the rows and the
+ * banner says what was filled and why the rest stayed blank.
+ */
+async function reparseView() {
+  if (state.busy.reparse) return;
+  clearErrorBanner();
+  const urls = onScreenUrls();
+  if (urls.length === 0) {
+    showBanner('There is no role on screen with a posting link to re-parse.', 'info');
+    return;
+  }
+  state.busy.reparse = true;
+  renderAll();
+  const report = await reparsePostingPages(urls);
+  state.busy.reparse = false;
+  if (state.selectedId !== null) loadDetail(state.selectedId);
+  renderAll();
+  showBanner(reparseNote(report), 'info');
+}
+
+/**
+ * Re-parse the one role the inspector is showing, so a single blank posting
+ * can be asked for again without touching the rest of the list.
+ * @param {any} job the record on screen
+ */
+async function reparseJob(job) {
+  if (state.busy.reparse) return;
+  if (job === null || typeof job !== 'object' || typeof job.url !== 'string' || job.url === '') return;
+  clearErrorBanner();
+  state.busy.reparse = true;
+  renderAll();
+  const report = await reparsePostingPages([job.url]);
+  state.busy.reparse = false;
+  if (state.selectedId !== null) loadDetail(state.selectedId);
+  renderAll();
+  showBanner(reparseNote(report), 'info');
 }
 
 /**

@@ -391,6 +391,7 @@ test('applyJobPageFacts records the parse report, a failed fetch included', () =
     jobs: [
       { id: 1, title: 'Row', parseStatus: 'nope', parseConfidence: 4, parseSnippet: 'x'.repeat(400) },
       { id: 2, title: 'Old row' },
+      { id: 3, title: 'Shell row', parseStatus: 'js-shell', parseConfidence: 0, parseSnippet: 'Loading…' },
     ],
   });
   assert.equal(coerced.jobs[0].parseStatus, '', 'an unknown parse status is dropped');
@@ -398,6 +399,27 @@ test('applyJobPageFacts records the parse report, a failed fetch included', () =
   assert.equal(coerced.jobs[0].parseSnippet.length, 240, 'the preview is capped');
   assert.equal(coerced.jobs[1].parseStatus, '', 'a record saved before the report existed loads with an empty one');
   assert.equal(coerced.jobs[1].parseConfidence, null);
+  assert.equal(coerced.jobs[2].parseStatus, 'js-shell', 'a JavaScript shell survives a save and a reload');
+});
+
+test('applyJobPageFacts stores js-shell and the retrieved chunk preview', () => {
+  const data = emptyData();
+  mergeAlerts(data, {
+    items: [{ url: 'https://apply.interfolio.com/123456', title: 'Predoc', company: 'Georgetown University' }],
+  }, T1);
+
+  const outcome = applyJobPageFacts(data, [{
+    url: 'https://apply.interfolio.com/123456', ok: true, reason: '', board: 'interfolio', salaryRange: '',
+    authorization: [], academic: {}, parseStatus: 'js-shell', parseConfidence: 0,
+    snippet: 'Research Assistant {{$ctrl.job.title}}',
+  }], T2);
+
+  assert.deepEqual(outcome, { matched: 1, updated: 1 });
+  const [job] = data.jobs;
+  assert.equal(job.parseStatus, 'js-shell');
+  assert.equal(job.parseSnippet, 'Research Assistant {{$ctrl.job.title}}',
+    'the chunk that was read is kept, so the blank fields can be explained');
+  assert.equal(job.updatedAt, T2);
 });
 
 test('an alert item titled with an [image: …] caption is skipped, never saved as a job', () => {

@@ -119,8 +119,8 @@ test('index.html carries the import and export format pairs and the wipe control
   );
   assert.match(
     HTML,
-    /<select id="export-format" class="menu-select">\s*<option value="json">JSON<\/option>\s*<option value="csv">CSV<\/option>\s*<option value="pdf">PDF<\/option>\s*<\/select>/,
-    'the export group picks JSON, CSV or PDF',
+    /<select id="export-format" class="menu-select" title="[^"]+">\s*<option value="json">JSON<\/option>\s*<option value="csv">CSV<\/option>\s*<option value="pdf">PDF Table<\/option>\s*<\/select>/,
+    'the export group picks JSON, CSV or the PDF table, named in full so it is not overlooked',
   );
   assert.match(HTML, /<input type="file" id="import-file" accept="application\/json,\.json" hidden>/);
 });

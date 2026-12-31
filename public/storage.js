@@ -133,7 +133,7 @@ const MAX_SALARY_TEXT = 120;
 /** Longest text preview of a posting's Markdown a row keeps. */
 const MAX_PARSE_SNIPPET = 240;
 /** The parse states a posting fetch may report; anything else is stored as "". */
-const PARSE_STATUSES = Object.freeze(['ok', 'unmatched', 'no-text-pdf', 'fetch-failed']);
+const PARSE_STATUSES = Object.freeze(['ok', 'unmatched', 'no-text-pdf', 'fetch-failed', 'js-shell']);
 /** Control characters that never belong in stored responsibilities (newline is kept). */
 const CONTROL_CHARS = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g;
 
@@ -608,6 +608,8 @@ function coerceLastImport(raw) {
     inserted: count(raw.inserted),
     skipped: count(raw.skipped),
     attributed: count(raw.attributed),
+    promoted: count(raw.promoted),
+    removed: count(raw.removed),
   };
 }
 
@@ -1506,18 +1508,75 @@ function fillAcademicFields(job, academic) {
 }
 
 /**
+ * True when a stored row is a raw alert an email or a feed pulled in - the role
+ * the user has not vetted. A bookmark of the same link promotes that row.
+ * @param {any} job a stored record
+ * @returns {boolean}
+ */
+function isAlertRecord(job) {
+  if (job === null || typeof job !== 'object') return false;
+  return job.ingestOrigin === 'email_alert' || job.source === 'email_alert';
+}
+
+/**
+ * Promote the rows of one bookmarked URL into the `conference` board: the role
+ * the user saved by hand becomes the row, so the `Board = conference` filter
+ * lists it and it is no longer a raw alert. The alert row is kept, not
+ * replaced - its stage, notes, salary, location, academic fields, id and stage
+ * history stay as they are, and only the source becomes the bookmark, with the
+ * bookmark's own day and whatever academic facts its title states. When several
+ * rows carry the same link (an alert pulled twice), the one that is kept is the
+ * first bookmark already tracked, else the first alert, and the other alert
+ * rows are removed with their stage events.
+ * @param {Record<string, any>} data the document, mutated in place
+ * @param {string} url the normalized link a bookmark names
+ * @param {any} item the snapshot item that bookmarked it
+ * @param {string} now ISO timestamp, injectable for tests
+ * @returns {{ promoted: number, removed: number }} rows promoted into a bookmark, and duplicate rows dropped
+ */
+function promoteBookmarkedUrl(data, url, item, now) {
+  const matches = data.jobs.filter((job) => job.url === url);
+  const alerts = matches.filter(isAlertRecord);
+  if (alerts.length === 0) return { promoted: 0, removed: 0 };
+
+  const keep = matches.find((job) => !isAlertRecord(job)) ?? alerts[0];
+  if (isAlertRecord(keep)) {
+    keep.source = 'brave_bookmarks';
+    keep.ingestOrigin = '';
+    if (keep.bookmarkedAt === null && isText(item.bookmarkedAt)) keep.bookmarkedAt = item.bookmarkedAt;
+    const folder = normalizeSourceFolder(item.sourceFolder);
+    if (textOf(keep.sourceFolder) === '' && folder !== '') {
+      keep.sourceFolder = folder;
+      keep.sourceTag = sourceTagOf(folder);
+    }
+    fillAcademicFields(keep, academicOfItem(item, folder));
+    keep.updatedAt = now;
+  }
+
+  const gone = matches.filter((job) => job !== keep).map((job) => job.id);
+  if (gone.length > 0) {
+    const dropped = new Set(gone);
+    data.jobs = data.jobs.filter((job) => !dropped.has(job.id));
+    data.events = data.events.filter((event) => !dropped.has(event.jobId));
+  }
+  return { promoted: 1, removed: gone.length };
+}
+
+/**
  * Merge one bookmarks snapshot (see src/import/braveSnapshot.js) into the
- * document: insert the URLs that are not tracked yet, attribute jobs that have
- * no board yet, and fill in the folder and academic facts of the academic-roles
- * folder. Existing jobs are never overwritten - stage, notes, dates and
- * `updatedAt` stay as they are; what an import may still fill in is an empty
- * `sourceBoard` (never on a job whose board the user chose by hand), an empty
- * `sourceFolder`, and an academic field the row does not state yet. The run is
- * recorded as `lastImport`.
+ * document: insert the URLs that are not tracked yet, promote an alert row the
+ * user has now bookmarked into the `conference` board (dropping any duplicate
+ * alert row of the same link), attribute jobs that have no board yet, and fill
+ * in the folder and academic facts of the academic-roles folder. Existing jobs
+ * are never overwritten - stage, notes, dates and `updatedAt` stay as they are;
+ * what an import may still fill in is an empty `sourceBoard` (never on a job
+ * whose board the user chose by hand), an empty `sourceFolder`, and an academic
+ * field the row does not state yet. The run is recorded as `lastImport`.
  * @param {Record<string, any>} data the document, mutated in place
  * @param {{ items?: any[], boards?: any[] }} snapshot
  * @param {string} [now] ISO timestamp, injectable for tests
- * @returns {{ startedAt: string, status: 'succeeded', found: number, inserted: number, skipped: number, attributed: number }}
+ * @returns {{ startedAt: string, status: 'succeeded', found: number, inserted: number, skipped: number,
+ *   attributed: number, promoted: number, removed: number }}
  */
 export function mergeBookmarks(data, snapshot, now = nowIso()) {
   const items = snapshot !== null && typeof snapshot === 'object' && Array.isArray(snapshot.items) ? snapshot.items : [];
@@ -1534,11 +1593,20 @@ export function mergeBookmarks(data, snapshot, now = nowIso()) {
   }
   let inserted = 0;
   let skipped = 0;
+  let promoted = 0;
+  let removed = 0;
 
   for (const item of items) {
     const url = normalizeJobUrl(item === null || typeof item !== 'object' ? null : item.url);
-    if (url === null || knownUrls.has(url)) {
+    if (url === null) {
       skipped += 1;
+      continue;
+    }
+    if (knownUrls.has(url)) {
+      skipped += 1;
+      const outcome = promoteBookmarkedUrl(data, url, item === null || typeof item !== 'object' ? {} : item, now);
+      promoted += outcome.promoted;
+      removed += outcome.removed;
       continue;
     }
     const company = deriveCompany(url);
@@ -1591,7 +1659,9 @@ export function mergeBookmarks(data, snapshot, now = nowIso()) {
     fillAcademicFields(job, academicOfItem(item, folder));
   }
 
-  const run = { startedAt: now, status: 'succeeded', found: items.length, inserted, skipped, attributed };
+  const run = {
+    startedAt: now, status: 'succeeded', found: items.length, inserted, skipped, attributed, promoted, removed,
+  };
   data.lastImport = run;
   return run;
 }
@@ -1756,7 +1826,8 @@ function wholeSentencesOf(sentences) {
  * same rules.
  *
  * The parse report is recorded for every link that answered, a failed fetch
- * included: `parseStatus` (`ok`, `unmatched`, `no-text-pdf`, `fetch-failed`),
+ * included: `parseStatus` (`ok`, `unmatched`, `no-text-pdf`, `fetch-failed`,
+ * `js-shell`),
  * `parseConfidence` and the short `parseSnippet` preview, so a row whose fields
  * stayed blank says why.
  * @param {Record<string, any>} data the document, mutated in place

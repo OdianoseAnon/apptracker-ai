@@ -46,7 +46,7 @@ import { nowIso } from '../domain/dates.js';
 import { MAX_SALARY_BOUND, annualSalaryOf } from '../domain/salary.js';
 import { normalizeJobUrl } from '../domain/url.js';
 import { htmlToMarkdown } from './htmlToMarkdown.js';
-import { rememberMarkdown } from './markdownCache.js';
+import { cachedMarkdownOf, rememberMarkdown } from './markdownCache.js';
 import { MAX_PDF_BYTES, extractPdfText } from './pdfText.js';
 
 /** Pages bigger than this are cut before parsing; a posting's facts sit early. */
@@ -305,7 +305,7 @@ export function parseJobPageText(text, options = {}) {
     academic: extraction.fields,
     parseStatus: extraction.parseStatus,
     parseConfidence: extraction.parseConfidence,
-    snippet: extraction.snippet,
+    snippet: extraction.chunkSnippet !== '' ? extraction.chunkSnippet : extraction.snippet,
   };
 }
 
@@ -340,13 +340,13 @@ function contentTypeOf(response) {
  * @returns {{ url: string, ok: boolean, reason: string, board: string, salaryRange: string,
  *   salaryMin: number | null, salaryMax: number | null, authorization: string[],
  *   academic: Record<string, string | string[]>, parseStatus: string, parseConfidence: number,
- *   snippet: string, source: string, markdownChars: number }}
+ *   snippet: string, source: string, markdownChars: number, fromCache: boolean }}
  */
 function unreadable(url, reason) {
   return {
     url, ok: false, reason, board: '', salaryRange: '', salaryMin: null, salaryMax: null,
     authorization: [], academic: {}, parseStatus: PARSE_STATUS_FETCH_FAILED, parseConfidence: 0,
-    snippet: '', source: '', markdownChars: 0,
+    snippet: '', source: '', markdownChars: 0, fromCache: false,
   };
 }
 
@@ -367,80 +367,100 @@ function emptyPdf(url, board) {
  * go. The posting is read into memory, turned into Markdown text first, and the
  * markup (or the PDF bytes) is dropped inside this function: nothing is written
  * to disk and nothing bulky is returned. The Markdown itself stays in the
- * in-memory cache so a re-parse of the same link is a read, not a download.
- * There is no duties field on purpose - a job keeps its link (`Open ↗`).
+ * in-memory cache so a re-parse of the same link is a read, not a download: with
+ * `preferCache` set (the re-parse route does) a link this server run has already
+ * normalised is read straight from the cache, and only a link nobody has read
+ * yet goes back to the network. There is no duties field on purpose - a job
+ * keeps its link (`Open ↗`).
  * @param {unknown} rawUrl the posting link
  * @param {{
  *   fetch?: typeof fetch, timeoutMs?: number, signal?: AbortSignal,
  *   adapter?: { mode?: string, rank?: Function, retrieve?: Function } | null,
+ *   preferCache?: boolean,
  * }} [options] `fetch` is injectable, so a test never touches the network;
- *   `adapter` is the retrieval adapter (local TF-IDF unless an endpoint is configured)
+ *   `adapter` is the retrieval adapter (local BM25 unless an endpoint is
+ *   configured); `preferCache` reads the in-memory Markdown cache before it
+ *   fetches anything
  * @returns {Promise<{
  *   url: string, ok: boolean, reason: string, board: string, salaryRange: string,
  *   salaryMin: number | null, salaryMax: number | null, authorization: string[],
  *   academic: Record<string, string | string[]>, parseStatus: string, parseConfidence: number,
- *   snippet: string, source: string, markdownChars: number,
- * }>} `ok: false` with a short `reason` when the posting could not be read
+ *   snippet: string, source: string, markdownChars: number, fromCache: boolean,
+ * }>} `ok: false` with a short `reason` when the posting could not be read;
+ *   `fromCache` is true when the text came out of the Markdown cache
  */
 export async function ingestJobPage(rawUrl, options = {}) {
   const url = normalizeJobUrl(rawUrl);
   if (url === null) return unreadable('', 'the link is not an http or https URL');
 
-  const fetchImpl = typeof options.fetch === 'function' ? options.fetch : globalThis.fetch;
-  if (typeof fetchImpl !== 'function') return unreadable(url, 'no fetch is available in this runtime');
-
-  const timeoutMs = Number.isInteger(options.timeoutMs) && options.timeoutMs > 0 ? options.timeoutMs : FETCH_TIMEOUT_MS;
-  const signal = options.signal ?? (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
-    ? AbortSignal.timeout(timeoutMs)
-    : undefined);
+  const settings = options !== null && typeof options === 'object' ? options : {};
+  const fetchImpl = typeof settings.fetch === 'function' ? settings.fetch : globalThis.fetch;
+  const preferCache = settings.preferCache === true;
   const board = detectBoardFromUrl(url);
 
-  let html = '';
   let markdown = '';
   let source = 'html';
-  try {
-    const response = await fetchImpl(url, {
-      method: 'GET',
-      redirect: 'follow',
-      signal,
-      headers: { Accept: 'text/html,application/xhtml+xml,application/pdf' },
-    });
-    if (response === null || typeof response !== 'object' || response.ok !== true) {
-      const status = response !== null && typeof response === 'object' ? response.status : 0;
-      return unreadable(url, `the page answered ${status}`);
+  let fromCache = false;
+  if (preferCache) {
+    const cached = cachedMarkdownOf(url);
+    if (cached !== null && cached.markdown !== '') {
+      markdown = cached.markdown;
+      source = cached.source !== '' ? cached.source : 'html';
+      fromCache = true;
     }
-    const type = contentTypeOf(response);
-    const wantsPdf = type === PDF_TYPE || (type === '' && PDF_PATH.test(new URL(url).pathname));
-    if (wantsPdf) {
-      source = 'pdf';
-      const bytes = typeof response.arrayBuffer === 'function'
-        ? new Uint8Array(await response.arrayBuffer())
-        : Buffer.from(await response.text(), 'latin1');
-      if (bytes.length > MAX_PDF_BYTES) {
-        return unreadable(url, `the PDF is larger than ${Math.round(MAX_PDF_BYTES / 1024 / 1024)} MB`);
+  }
+
+  if (!fromCache) {
+    if (typeof fetchImpl !== 'function') return unreadable(url, 'no fetch is available in this runtime');
+    const timeoutMs = Number.isInteger(settings.timeoutMs) && settings.timeoutMs > 0 ? settings.timeoutMs : FETCH_TIMEOUT_MS;
+    const signal = settings.signal ?? (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+      ? AbortSignal.timeout(timeoutMs)
+      : undefined);
+    let html = '';
+    try {
+      const response = await fetchImpl(url, {
+        method: 'GET',
+        redirect: 'follow',
+        signal,
+        headers: { Accept: 'text/html,application/xhtml+xml,application/pdf' },
+      });
+      if (response === null || typeof response !== 'object' || response.ok !== true) {
+        const status = response !== null && typeof response === 'object' ? response.status : 0;
+        return unreadable(url, `the page answered ${status}`);
       }
-      markdown = extractPdfText(bytes);
-      if (markdown === '') return emptyPdf(url, board);
-    } else {
-      if (type !== '' && !HTML_TYPE.test(type)) return unreadable(url, `the page is not HTML (${type})`);
-      html = await response.text();
-      markdown = htmlToMarkdown(html.slice(0, MAX_PAGE_CHARS));
-      html = ''; // the markup is dropped here: it is never stored, returned or written
-      if (markdown === '') return unreadable(url, 'the page holds no readable text');
+      const type = contentTypeOf(response);
+      const wantsPdf = type === PDF_TYPE || (type === '' && PDF_PATH.test(new URL(url).pathname));
+      if (wantsPdf) {
+        source = 'pdf';
+        const bytes = typeof response.arrayBuffer === 'function'
+          ? new Uint8Array(await response.arrayBuffer())
+          : Buffer.from(await response.text(), 'latin1');
+        if (bytes.length > MAX_PDF_BYTES) {
+          return unreadable(url, `the PDF is larger than ${Math.round(MAX_PDF_BYTES / 1024 / 1024)} MB`);
+        }
+        markdown = extractPdfText(bytes);
+        if (markdown === '') return emptyPdf(url, board);
+      } else {
+        if (type !== '' && !HTML_TYPE.test(type)) return unreadable(url, `the page is not HTML (${type})`);
+        html = await response.text();
+        markdown = htmlToMarkdown(html.slice(0, MAX_PAGE_CHARS));
+        html = ''; // the markup is dropped here: it is never stored, returned or written
+        if (markdown === '') return unreadable(url, 'the page holds no readable text');
+      }
+    } catch (error) {
+      const name = error instanceof Error && error.name !== '' ? error.name : 'Error';
+      const timedOut = name === 'TimeoutError' || name === 'AbortError';
+      return unreadable(url, timedOut
+        ? `the page took longer than ${Math.round(timeoutMs / 1000)} s`
+        : `the page could not be read (${name})`);
     }
-  } catch (error) {
-    const name = error instanceof Error && error.name !== '' ? error.name : 'Error';
-    const timedOut = name === 'TimeoutError' || name === 'AbortError';
-    return unreadable(url, timedOut
-      ? `the page took longer than ${Math.round(timeoutMs / 1000)} s`
-      : `the page could not be read (${name})`);
   }
 
   // Pass 3 retrieval: with an external scoring endpoint configured the chunks it
-  // ranks first are handed to the extractor; the local TF-IDF score is used when
+  // ranks first are handed to the extractor; the local BM25 score is used when
   // no endpoint is set or the call fails.
-  const adapter = options.adapter !== undefined && options.adapter !== null
-    ? options.adapter
+  const adapter = settings.adapter !== undefined && settings.adapter !== null
+    ? settings.adapter
     : LOCAL_RETRIEVAL_ADAPTER;
   let ranked = null;
   if (adapter.mode === 'external' && typeof adapter.rank === 'function') {
@@ -452,8 +472,8 @@ export async function ingestJobPage(rawUrl, options = {}) {
   }
 
   const facts = parseJobPageText(markdown, { url, adapter, ranked });
-  rememberMarkdown(url, { markdown, source, fetchedAt: nowIso(), parseStatus: facts.parseStatus });
-  return { url, ok: true, reason: '', board, ...facts, source, markdownChars: markdown.length };
+  if (!fromCache) rememberMarkdown(url, { markdown, source, fetchedAt: nowIso(), parseStatus: facts.parseStatus });
+  return { url, ok: true, reason: '', board, ...facts, source, markdownChars: markdown.length, fromCache };
 }
 
 /**
@@ -464,11 +484,15 @@ export async function ingestJobPage(rawUrl, options = {}) {
  * with its short reason while every other page still answers. Nothing is kept
  * between pages.
  * @param {string[]} urls
- * @param {{ fetch?: typeof fetch, timeoutMs?: number, signal?: AbortSignal, concurrency?: number }} [options]
- *   `concurrency` is clamped to 1..MAX_CONCURRENT_PAGES
+ * @param {{ fetch?: typeof fetch, timeoutMs?: number, signal?: AbortSignal, concurrency?: number,
+ *   preferCache?: boolean, adapter?: any }} [options]
+ *   `concurrency` is clamped to 1..MAX_CONCURRENT_PAGES; every option is handed
+ *   to `ingestJobPage`, so `preferCache` serves a re-parse out of the Markdown
+ *   cache instead of the network
  * @returns {Promise<{ url: string, ok: boolean, reason: string, board: string, salaryRange: string,
  *   salaryMin: number | null, salaryMax: number | null, authorization: string[],
- *   academic: Record<string, string | string[]> }[]>}
+ *   academic: Record<string, string | string[]>, parseStatus: string, parseConfidence: number,
+ *   snippet: string, source: string, markdownChars: number, fromCache: boolean }[]>}
  */
 export async function ingestJobPages(urls, options = {}) {
   const list = Array.isArray(urls) ? urls.filter((url) => typeof url === 'string' && url.trim() !== '') : [];

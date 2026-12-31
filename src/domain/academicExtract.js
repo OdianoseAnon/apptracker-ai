@@ -16,14 +16,15 @@
  *   "Professors ...", "between May and July 2027", "the appointment is for one
  *   year"), plus a filename hint ("Ji PreDoc Ad 2026.pdf" -> "Ji") used only as
  *   a low-confidence fallback when no pass found a PI.
- * - Pass 3 - retrieval: chunks are scored with TF-IDF (or an external scoring
+ * - Pass 3 - retrieval: the Markdown is chunked by heading and paragraph and
+ *   the chunks are scored with a BM25-style TF-IDF (or an external scoring
  *   endpoint when one is configured) for the words each field asks about, and
  *   the highest-scoring chunks are read again.
  *
  * Every field records which passes agreed on it, and the result carries a
- * `parseStatus` (`ok`, `unmatched`), a `parseConfidence` in 0..1 and a short
- * `snippet` of the text that was read, so a blank field explains itself instead
- * of showing a silent dash.
+ * `parseStatus` (`ok`, `unmatched`, `js-shell`), a `parseConfidence` in 0..1 and
+ * a short `snippet` of the text that was read plus the highest-scoring chunk,
+ * so a blank field explains itself instead of showing a silent dash.
  *
  * Pure - no I/O, no clock - except `createRetrievalAdapter().rank`, which is the
  * one place a configured external endpoint would be called and which falls back
@@ -49,6 +50,12 @@ export const PARSE_STATUS_OK = 'ok';
 export const PARSE_STATUS_UNMATCHED = 'unmatched';
 export const PARSE_STATUS_NO_TEXT_PDF = 'no-text-pdf';
 export const PARSE_STATUS_FETCH_FAILED = 'fetch-failed';
+/** The page answered, but its text is a template the browser was meant to fill in. */
+export const PARSE_STATUS_JS_SHELL = 'js-shell';
+
+/** BM25 term-frequency saturation and length normalisation, the classic pair. */
+export const BM25_K1 = 1.2;
+export const BM25_B = 0.75;
 
 /** The academic fields, in the order the report and the table list them. */
 export const ACADEMIC_FIELD_IDS = Object.freeze([
@@ -145,18 +152,36 @@ function presentOnly(fields) {
   return found;
 }
 
+/** A Markdown heading line: "## Qualifications", "### The lab". */
+const HEADING_LINE = /^#{1,6}\s+\S/;
+
 /**
- * The Markdown as the chunks the passes read: blank lines break blocks, a block
- * taller than CHUNK_LINES is cut into fixed-height pieces (a PDF page arrives
- * as one long run of lines), and a piece over MAX_CHUNK_CHARS is cut at a
- * sentence end.
+ * The Markdown as the chunks the passes read. A blank line ends a block, and a
+ * Markdown heading starts a new one, so a heading and the lines it introduces
+ * stay together as the section they are; a block taller than CHUNK_LINES is cut
+ * into fixed-height pieces (a PDF page arrives as one long run of lines), and a
+ * piece over MAX_CHUNK_CHARS is cut at a sentence end.
  * @param {unknown} markdown the normalised text of a posting
  * @returns {{ index: number, text: string, heading: string }[]} the chunks, in reading order
  */
 export function chunkMarkdown(markdown) {
   const text = tidyMarkdown(markdown);
   if (text === '') return [];
-  const blocks = text.split(/\n{2,}/).map((block) => block.trim()).filter((block) => block !== '');
+  const blocks = [];
+  /** @type {string[]} */
+  let current = [];
+  const flush = () => {
+    const block = current.join('\n').trim();
+    if (block !== '') blocks.push(block);
+    current = [];
+  };
+  for (const block of text.split(/\n{2,}/)) {
+    for (const line of block.split('\n')) {
+      if (HEADING_LINE.test(line.trim())) flush();
+      current.push(line);
+    }
+    flush();
+  }
   const pieces = [];
   for (const block of blocks) {
     const lines = block.split('\n');
@@ -188,10 +213,11 @@ export function chunkMarkdown(markdown) {
 }
 
 /**
- * TF-IDF scores for one set of chunks: a phrase term counts most, every word of
- * a term adds its own weighted count, and a word every chunk carries is worth
- * less than a rare one. Deterministic - the same text and terms always give the
- * same numbers.
+ * BM25-style scores for one set of chunks: a term's rare word is worth more
+ * than one every chunk carries, a word repeated inside a chunk saturates
+ * instead of climbing forever, a short chunk is worth more than a long one that
+ * mentions the word once, and a whole-phrase hit counts most of all. Deterministic
+ * - the same text and terms always give the same numbers.
  * @param {{ index?: number, text: string }[]} chunks
  * @param {readonly string[]} terms
  * @returns {number[]} one score per chunk, in chunk order
@@ -209,17 +235,24 @@ export function scoreChunks(chunks, terms) {
     for (const word of new Set(words)) documentFreq.set(word, (documentFreq.get(word) ?? 0) + 1);
   }
   const total = Math.max(1, texts.length);
-  const idf = (word) => Math.log(1 + total / (1 + (documentFreq.get(word) ?? 0)));
+  const totalWords = tokens.reduce((sum, words) => sum + words.length, 0);
+  const averageLength = totalWords > 0 ? totalWords / total : 1;
+  const idf = (word) => Math.log(1 + (total - (documentFreq.get(word) ?? 0) + 0.5) / ((documentFreq.get(word) ?? 0) + 0.5));
   return texts.map((text, index) => {
     const words = tokens[index];
+    /** @type {Map<string, number>} */
+    const counts = new Map();
+    for (const word of words) counts.set(word, (counts.get(word) ?? 0) + 1);
+    const norm = 1 - BM25_B + BM25_B * (words.length / averageLength);
     let score = 0;
     for (const term of wanted) {
       const parts = term.match(/[a-z][a-z'-]{1,}/g) ?? [];
       if (parts.length === 0) continue;
-      if (term.includes(' ') && text.includes(term)) score += 2 * idf(parts[0]) + 1;
+      if (parts.length > 1 && text.includes(term)) score += 2 * idf(parts[0]) + 1;
       for (const word of new Set(parts)) {
-        const hits = words.filter((candidate) => candidate === word).length;
-        if (hits > 0) score += (1 + Math.log(hits)) * idf(word);
+        const hits = counts.get(word) ?? 0;
+        if (hits === 0) continue;
+        score += ((hits * (BM25_K1 + 1)) / (hits + BM25_K1 * norm)) * idf(word);
       }
     }
     return Math.round(score * 1000) / 1000;
@@ -671,6 +704,56 @@ function snippetOf(markdown) {
 }
 
 /**
+ * What a page that is only a template looks like once the markup is gone: the
+ * bindings the browser was meant to fill in (an Interfolio `{{$ctrl}}` page, a
+ * PeopleSoft shell that answered an error), a notice asking for JavaScript, or
+ * nothing but a spinner word. Reading such a page tells nobody anything, so a
+ * row that names no field is labelled `js-shell` instead of `unmatched`.
+ */
+const JS_SHELL_PATTERNS = Object.freeze([
+  /\{\{\s*\$?ctrl\b/i,
+  /\{\{[^{}\n]{0,80}\}\}/,
+  /\b(?:please\s+)?enable\s+(?:javascript|js)\b/i,
+  /\bjavascript\s+(?:is\s+)?(?:required|disabled|must be enabled)\b/i,
+  /^\s*loading[.…\s]*$/i,
+  // A PeopleSoft page that answered with nothing but its error line.
+  /^\s*an error has occurred\.?\s*$/i,
+]);
+
+/** Words a shell page prints around its template and nothing more. */
+const SHELL_FILLER = /\b(?:loading|please wait|redirecting|sign in|log in|search|home|menu)\b/gi;
+
+/**
+ * True when the text a posting was normalised to is a shell the browser was
+ * meant to fill in, rather than a page that simply names no PI: a template
+ * binding, a JavaScript notice, or a handful of filler words around one.
+ * @param {unknown} markdown the normalised text of a posting
+ * @returns {boolean}
+ */
+export function looksLikeJsShell(markdown) {
+  const text = tidy(markdown);
+  if (text === '') return false;
+  if (JS_SHELL_PATTERNS.some((pattern) => pattern.test(text))) return true;
+  if (!/\b(?:loading|please wait|redirecting)\b/i.test(text)) return false;
+  const rest = text.replace(SHELL_FILLER, '').replace(/[^a-z]/gi, '');
+  return rest === '';
+}
+
+/**
+ * The chunk pass 3 ranks first for the words every field asks about, cut to the
+ * preview length: the stretch of the posting the extractor actually leaned on,
+ * so a row can show what was read instead of the page's first line of chrome.
+ * @param {{ index?: number, text: string }[]} chunks
+ * @returns {string} the chunk's text, or "" when there is nothing to show
+ */
+function retrievedChunkOf(chunks) {
+  if (!Array.isArray(chunks) || chunks.length === 0) return '';
+  const top = topChunksOf(chunks, ALL_FIELD_TERMS, 1);
+  const text = top.length > 0 ? String(top[0]?.text ?? '') : '';
+  return tidy(text).slice(0, MAX_SNIPPET_CHARS).trim();
+}
+
+/**
  * Read the PI-facing fields off the Markdown a posting was normalised to, in
  * three chained passes, and report how sure the reading is.
  * @param {{ markdown?: unknown, text?: unknown, title?: unknown, url?: unknown }} source
@@ -683,10 +766,11 @@ function snippetOf(markdown) {
  *   parseStatus: string,
  *   parseConfidence: number,
  *   snippet: string,
+ *   chunkSnippet: string,
  *   passes: { pass1: Record<string, string | string[]>, pass2: Record<string, string | string[]>,
  *     pass3: Record<string, string | string[]>, hint: string },
  *   provenance: Record<string, { source: string, passes: string[], agreed: boolean }>,
- * }} `fields` holds only what was found; `parseStatus` is `ok` or `unmatched`
+ * }} `fields` holds only what was found; `parseStatus` is `ok`, `unmatched` or `js-shell`
  */
 export function extractAcademicFields(source, options = {}) {
   const input = source !== null && typeof source === 'object' ? source : {};
@@ -726,11 +810,15 @@ export function extractAcademicFields(source, options = {}) {
     if (Array.isArray(value) ? value.length > 0 : (typeof value === 'string' && value !== '')) found[field] = value;
   }
 
+  let parseStatus = Object.keys(found).length > 0 ? PARSE_STATUS_OK : PARSE_STATUS_UNMATCHED;
+  if (parseStatus === PARSE_STATUS_UNMATCHED && looksLikeJsShell(markdown)) parseStatus = PARSE_STATUS_JS_SHELL;
+
   return {
     fields: found,
-    parseStatus: Object.keys(found).length > 0 ? PARSE_STATUS_OK : PARSE_STATUS_UNMATCHED,
+    parseStatus,
     parseConfidence: confidenceOf(provenance),
     snippet: snippetOf(markdown),
+    chunkSnippet: retrievedChunkOf(chunks),
     passes: {
       pass1: presentOnly(pass1),
       pass2: presentOnly(pass2),

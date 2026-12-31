@@ -8,9 +8,10 @@
  * plain ASCII a PDF base-14 font can draw, collapsed to one line and cut to a
  * sane length, then wrapped to its own column's line cap so a row grows taller
  * rather than dropping a second PI. A role link has to be http or https before
- * it is printed or turned into a clickable annotation, prints as its host and
- * first path segment (a reader sees a whole domain, never a split one) and the
- * annotation carries the full URL. The file is assembled by hand - objects,
+ * it is printed, prints as its host and first path segment (a reader sees a
+ * whole domain, never a split one), and only an https link becomes a clickable
+ * annotation carrying the full URL - an http posting prints its label but never
+ * an unencrypted URI. The file is assembled by hand - objects,
  * cross-reference table, trailer - so the app needs no PDF dependency; a page
  * break repeats the column header, every page carries "Page X of Y", and an
  * empty list still produces one valid page.
@@ -405,7 +406,9 @@ function drawPage(pageIndex, page, pageCount, subtitle) {
       for (let line = 0; line < lines.length; line += 1) {
         drawText(ops, x, top - ROW_PAD - FONT_SIZE + 1 - line * LINE_HEIGHT, FONT_SIZE, false, lines[line]);
       }
-      if (column.key === 'link' && row.values.link !== '') {
+      // Only an https link becomes a clickable annotation: an http posting still
+      // prints its label, but the file never carries an unencrypted URI.
+      if (column.key === 'link' && /^https:\/\//i.test(row.values.link)) {
         links.push({
           x1: MARGIN + COLUMN_OFFSETS[index],
           x2: MARGIN + COLUMN_OFFSETS[index] + column.width,
@@ -442,8 +445,8 @@ function asciiBytes(text) {
  * Build the report for the rows on screen: one landscape page per screenful of
  * roles, the columns `Role, PI(s), Department, University, Expected start,
  * Duration, Extension, Status, Role link`, a repeating header, a page number on
- * every page and a clickable link per role that has a usable URL. No rows still
- * produces one valid page, so the export never fails on an empty list.
+ * every page and a clickable link per role whose posting is an https URL. No
+ * rows still produces one valid page, so the export never fails on an empty list.
  * @param {unknown} jobs the rows to print, in list order
  * @param {{ date?: string }} [options] `date` (`YYYY-MM-DD`) is printed under the
  *   heading and used in the file name; today's local date when left out

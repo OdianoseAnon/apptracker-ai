@@ -891,6 +891,13 @@ textarea {
   background: var(--board-bg);
 }
 
+/* A run in flight: the Re-parse icon takes a plain keyline and a muted glyph
+   until the server answers, so the click reads as busy without any glow. */
+.icon-button.is-busy {
+  border-color: var(--muted);
+  color: var(--muted);
+}
+
 /* The icon-only controls in the sheet and the inspector: one glyph, its meaning
    carried by aria-label and title. */
 .inspector-close {

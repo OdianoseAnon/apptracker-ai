@@ -475,7 +475,8 @@ test('the secondary actions live in an icon-only drawer, not in the header row',
   );
   assert.match(
     drawer,
-    /<select id="export-format" class="menu-select">\s*<option value="json">JSON<\/option>\s*<option value="csv">CSV<\/option>\s*<option value="pdf">PDF<\/option>\s*<\/select>/,
+    /<select id="export-format" class="menu-select" title="[^"]+">\s*<option value="json">JSON<\/option>\s*<option value="csv">CSV<\/option>\s*<option value="pdf">PDF Table<\/option>\s*<\/select>/,
+    'the export group lists the PDF table by its full name beside JSON and CSV',
   );
   for (const gone of ['export-json', 'export-csv', 'export-pdf', 'import-brave', 'import-json']) {
     assert.equal(html.includes(`id="${gone}"`), false, `the old ${gone} button is gone`);
@@ -736,9 +737,10 @@ test('a pull reads the posting pages of the rows it just inserted and the merge 
     'async function postJson(path, body)',
     'function newUrlsSince(before)',
     'function pageFillNote(filled)',
+    'async function readPostingPages(urls)',
     'async function fillInFromPostingPages(urls)',
     "const answer = await postJson('/api/imports/job-pages', { urls: batch });",
-    'updated += applyJobPageFacts(state.data, results).updated;',
+    'const updated = applyJobPageFacts(state.data, results).updated;',
     'const before = new Set(state.data.jobs.map((job) => job.url));',
     'await finishAlertImport(items);',
     'const filled = await fillInFromPostingPages(newUrlsSince(before));',
@@ -763,12 +765,81 @@ test('a pull reads the posting pages of the rows it just inserted and the merge 
   assert.equal(browserBatch, serverBatch, 'the browser asks for no more links than the route accepts');
   assert.equal(browserBatch > 0, true);
 
-  const batchLoop = JS.match(/async function fillInFromPostingPages\(urls\) \{[\s\S]*?\n\}/);
-  assert.ok(batchLoop !== null, 'app.js must define fillInFromPostingPages');
+  const batchLoop = JS.match(/async function readPostingPages\(urls\) \{[\s\S]*?\n\}/);
+  assert.ok(batchLoop !== null, 'app.js must define readPostingPages');
   assert.ok(batchLoop[0].includes('start += JOB_PAGE_BATCH'), 'the links go out in batches, never in one long list');
   assert.ok(batchLoop[0].includes('} catch {'), 'a failed batch leaves the merge that already happened alone');
-  assert.ok(batchLoop[0].indexOf('persist()') > batchLoop[0].indexOf('applyJobPageFacts'),
+
+  const fillIn = JS.match(/async function fillInFromPostingPages\(urls\) \{[\s\S]*?\n\}/);
+  assert.ok(fillIn !== null, 'app.js must define fillInFromPostingPages');
+  assert.ok(fillIn[0].indexOf('persist()') > fillIn[0].indexOf('applyJobPageFacts'),
     'nothing is saved until some row was filled in');
+});
+
+test('a row or the whole view can be re-parsed and the report says why a field stayed blank', () => {
+  const html = fs.readFileSync(path.join(HERE, '..', 'public', 'index.html'), 'utf8');
+  const ingest = fs.readFileSync(path.join(HERE, '..', 'src', 'import', 'jobPageIngest.js'), 'utf8');
+  const routes = fs.readFileSync(path.join(HERE, '..', 'src', 'http', 'routes', 'imports.js'), 'utf8');
+
+  assert.match(
+    html,
+    /<button type="button" id="reparse-view" class="button icon-button reparse-view" aria-label="Re-parse the roles on screen" title="Re-parse the roles on screen"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-reparse"><\/use><\/svg><\/button>/,
+    'the toolbar carries an icon-only Re-parse button',
+  );
+  assert.ok(html.includes('<symbol id="i-reparse"'), 'the glyph is defined with the other icons');
+  const row = html.slice(html.indexOf('<div class="toolbar-row">'), html.indexOf('<div class="filters"'));
+  assert.ok(row.includes('id="reparse-view"'), 'the Re-parse button sits in the toolbar row');
+
+  for (const call of [
+    'const MAX_REPARSE_URLS = 48;',
+    "dom.reparseView = document.getElementById('reparse-view');",
+    "dom.reparseView.addEventListener('click', reparseView);",
+    'function renderReparse()',
+    'function onScreenUrls()',
+    'async function reparsePostingPages(urls)',
+    'function reparseNote(report)',
+    'async function reparseView()',
+    'async function reparseJob(job)',
+    "const results = await readPostingPages(list);",
+    'const outcome = applyJobPageFacts(state.data, results);',
+    "className: 'button reparse-button',",
+    "text: state.busy.reparse ? 'Re-parsing…' : 'Re-parse',",
+    "reparseButton.addEventListener('click', () => reparseJob(job));",
+    'reparse: false },',
+    "dom.reparseView.classList.toggle('is-busy', state.busy.reparse);",
+  ]) {
+    assert.ok(JS.includes(call), `app.js must contain ${call}`);
+  }
+  assert.ok(CSS.includes('.icon-button.is-busy {'), 'the busy state is styled flat, like the other icon states');
+  assert.equal(JS.includes('const before = new Set(state.data.jobs.map((job) => job.url)); await reparse'), false,
+    'the pull flow is unchanged');
+  // The cache is what makes a second pass cheap: the route asks for it and the
+  // fetcher serves it before it touches the network.
+  assert.ok(routes.includes('ingestJobPages(urls, { adapter, preferCache: true })'),
+    'the route prefers the cached Markdown');
+  assert.ok(ingest.includes('const preferCache = settings.preferCache === true;'),
+    'the fetcher reads the cache only when it is asked to');
+  assert.ok(ingest.includes('const cached = cachedMarkdownOf(url);'),
+    'a re-parse of a cached link is a read, not a download');
+  assert.equal(ingest.includes('preferCache = true'), false, 'the default stays a real fetch');
+
+  const labelsAt = JS.indexOf('const PARSE_STATUS_LABELS');
+  const labelsEnd = JS.indexOf('});', labelsAt) + 3;
+  const noteAt = JS.indexOf('function reparseNote(report)');
+  const noteEnd = JS.indexOf('\n}', noteAt) + 2;
+  const reparseNote = new Function(
+    `${JS.slice(labelsAt, labelsEnd)}\n${JS.slice(noteAt, noteEnd)}\nreturn reparseNote;`,
+  )();
+  assert.equal(reparseNote({ matched: 0, filled: 0, statuses: {} }), 'No posting page was re-read.');
+  assert.equal(
+    reparseNote({ matched: 1, filled: 1, statuses: { ok: 1 } }),
+    'Re-parsed 1 role · filled in 1 · Text read 1.',
+  );
+  assert.equal(
+    reparseNote({ matched: 2, filled: 0, statuses: { unmatched: 1, 'js-shell': 1 } }),
+    'Re-parsed 2 roles · nothing new to fill in · No field matched 1, JavaScript-only page 1.',
+  );
+  assert.ok(JS.includes("'js-shell': 'JavaScript-only page',"), 'a JavaScript shell says so in the inspector');
 });
 
 test('each table header opens a condition menu that writes to the view state and reloads the list', () => {

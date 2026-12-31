@@ -105,14 +105,16 @@ active list, the board counts and the Stage filter leave it out until it is rest
 
 ## Backup, export and wipe
 
-All five live in the ☰ Menu drawer.
+All five live in the ☰ Menu drawer. Import and Export are each a format select with one run button: the
+Export select lists `JSON`, `CSV` and `PDF Table`, so the printable report is named in full instead of
+sitting behind a `PDF` abbreviation.
 
-- **Export JSON** downloads `jobtracker-YYYY-MM-DD.json`: every job, the whole stage history and the last
+- **JSON** downloads `jobtracker-YYYY-MM-DD.json`: every job, the whole stage history and the last
   import record. It has the same shape as the stored document, so it can be imported again or used as a
   seed file.
-- **Export CSV** downloads `jobtracker-YYYY-MM-DD.csv`: the list exactly as filtered and sorted on screen,
+- **CSV** downloads `jobtracker-YYYY-MM-DD.csv`: the list exactly as filtered and sorted on screen,
   with a UTF-8 byte-order mark and CRLF rows so Excel opens it with the right accents and line breaks.
-- **Export as PDF Table** downloads `academic-roles-YYYY-MM-DD.pdf`: the list exactly as filtered and sorted
+- **PDF Table** downloads `academic-roles-YYYY-MM-DD.pdf`: the list exactly as filtered and sorted
   on screen as one landscape US Letter table — `Role`, `PI(s)`, `Department`, `University`,
   `Expected start`, `Duration`, `Extension`, `Status` and `Role link` — for a professor to scan or print. A
   page break repeats the column header, every page carries `Page X of Y`, and an empty list still produces
@@ -121,11 +123,11 @@ All five live in the ☰ Menu drawer.
   one line and cut to a sane length, then wrapped to its column's own line cap — three lines for `Role`,
   `PI(s)`, `Department`, `University`, `Extension` and `Role link`, two for the rest — so a row grows taller
   instead of dropping a second PI, and a cell that still runs long ends in an ellipsis at a word boundary.
-  Only an `http`/`https` role link is printed or turned into a clickable annotation — a `javascript:` or
-  `file:` link never reaches the file — and the link prints as its host and first path segment
-  (`www.nber.org/job-openings/...`), broken between path segments so a domain is never split, while the
-  annotation carries the whole URL.
-- **Import JSON** asks for a file and replaces what is in this browser with it (with a confirmation when
+  Only an `http`/`https` role link is printed — a `javascript:` or `file:` link never reaches the file — and
+  only an `https` link becomes a clickable annotation, so the file never carries an unencrypted URI; the link
+  prints as its host and first path segment (`www.nber.org/job-openings/...`), broken between path segments
+  so a domain is never split, while the annotation carries the whole URL.
+- **JSON** asks for a file and replaces what is in this browser with it (with a confirmation when
   jobs would be replaced). Rows are validated on the way in: rows with no id or no title are dropped, and
   so are duplicate ids and duplicate URLs.
 - **Delete all data** clears `appTracker.data` after a confirmation, empties the page and makes sure the
@@ -153,7 +155,9 @@ there.
    server keeps no copy.
 5. **Merge in the browser**: a URL that is already tracked is skipped; everything else is added as stage
    `Saved` with `source = brave_bookmarks`, the company guessed from the host (`www.` removed once), and
-   the bookmark name as the title (falling back to the host when the bookmark has no name).
+   the bookmark name as the title (falling back to the host when the bookmark has no name). When the link
+   matches a row an alert pulled, that row is promoted into the `conference` board instead of being
+   duplicated, and any duplicate alert row of the same link is dropped (see **The conference board**).
 6. **Attribute the board**: in the same parsed file the snapshot looks for a `boards` folder that sits next
    to the jobs folder (same parent, e.g. `Bookmarks bar/boards`). A missing `boards` folder is not an error.
    Every job URL is matched against the board bookmarks — exact URL first, then the registrable host, then
@@ -365,10 +369,27 @@ view, not a second store — see below for how to get the job back.
 
 The `boards` folder next to your jobs folder holds one bookmark per job board you use (a bookmark named
 `LinkedIn` pointing at `https://www.linkedin.com/jobs/`, or a sub-folder such as `boards/LinkedIn`). An
-import reads it in the same pass as the jobs folder and fills each job's `sourceBoard`. The list pane shows a
-**Boards** panel with the label and the number of jobs of each board that has at least one job. Clicking a
-board filters the feed, clicking it again clears the filter, and the `Board` select in the filter bar does
-the same. Each row shows its board as a badge and the detail pane has a `Board` line.
+import reads it in the same pass as the jobs folder and fills each job's `sourceBoard`. The `Board` select in
+the filter bar lists every board that at least one job belongs to, with its count; each row shows its board as
+a badge and the detail pane has a `Board` line behind the Provenance disclosure.
+
+### The conference board
+
+A role you saved by hand in the Brave `jobs` folder is the **`conference`** board, whatever site its link
+points at, so the vetted roles you picked on purpose are listed under one option and the raw alerts an email
+or a feed pulled in (LinkedIn, Jobright, ZipRecruiter …) keep their own board labels —
+`Board = conference` lists nothing but the bookmark folder.
+
+- A row saved in the **`NBER`** folder is still the `NBER` board, folder first.
+- A board **you chose by hand** keeps that choice (`sourceBoardManual`): the `conference` reading never
+  overrides a preset or custom board you picked.
+- **Promotion on merge**: when a bookmark's link matches a row an alert already pulled (`normalizeJobUrl`
+  match), that alert row is promoted into `conference` instead of being duplicated — it keeps its id, stage,
+  notes, salary, location, academic fields and stage history, only its source becomes the bookmark, and any
+  duplicate alert row of the same link (and its stage events) is removed. The import banner reports
+  `promoted N bookmarked roles into conference` and `removed N duplicate alerts`.
+- The raw `sourceBoard` label is never rewritten, so search, the CSV and the JSON backup still see the
+  bookmark's own title.
 
 ### Manual boards
 
@@ -391,10 +412,9 @@ closes it, and picking an action closes it again):
 
 | In the drawer | What it does |
 |---|---|
-| Import from Brave | reads the bookmarks snapshot (see above) |
+| Import (Brave / JSON) | reads the bookmarks snapshot, or a JSON backup file (see above) |
+| Export (JSON / CSV / PDF Table) | the three downloads |
 | Pull Alerts | pulls the alerts feed, then Gmail when no feed is configured, and fills in the new rows from their posting pages |
-| Export JSON / Export CSV / Export as PDF Table | the three downloads |
-| Import JSON | replaces the document from a backup file |
 | Archive | switches the list to the archived (Rejected) jobs and back |
 | Dark mode | the theme toggle |
 | Delete all data | the wipe, after a confirmation |
@@ -444,10 +464,19 @@ filters, the sorts and the exports.
 - **Never overwritten**: a re-import fills only the fields a row is missing; a PI, a department, a start date
   or a folder the row already holds always wins, and `updatedAt` never moves.
 - **Reading it**: the six academic columns (`PI(s)`, `Department`, `University`, `Start`, `Duration`,
-  `Extension`) and `Folder` sit after `Responsibilities`; they start hidden, so tick them in **Columns**. A
-  card prints one compact line under its title, the inspector shows a PI block, the search box looks in every
-  one of the fields, `Folder` in the filter bar narrows the list to one folder, and **Export as PDF Table**
-  prints the landscape sheet described above.
+  `Extension`) sit after `Responsibilities`; they start hidden, so tick them in **Columns**. A card prints one
+  compact line under its title, the inspector keeps the academic rows (and the parse report) behind an
+  `Academic details` disclosure that starts closed, the search box looks in every one of the fields, and
+  **Export as PDF Table** prints the landscape sheet described above.
+- **Why a field is blank**: every fetched posting records `parseStatus` — `ok`, `unmatched`, `no-text-pdf`,
+  `fetch-failed` or `js-shell` (an Interfolio `{{$ctrl}}` template, a page that asks for JavaScript, an empty
+  PeopleSoft error page) — plus `parseConfidence` and the preview of the chunk that was read. The inspector
+  prints them in plain words (`JavaScript-only page · 0%`, `Fetch failed · 0%`), so a blank cell says what
+  happened instead of looking like a miss.
+- **Re-parse**: the inspector's **Re-parse** button (one row) and the toolbar's re-parse icon (every row on
+  screen, up to 48 links) post the links to `POST /api/imports/job-pages` again. The server re-parses the
+  Markdown it cached for this run before it touches the network, the answers fill only the fields a row still
+  leaves blank, and the banner reports what was filled and how many rows answered each parse status.
 
 ## Table view, filters and sorting
 
@@ -457,7 +486,7 @@ is kept in `localStorage` under `appTracker.view`.
 - **Table** draws one row per job with sticky headers and horizontal scrolling: `Position`, `Board`,
   `Job Link`, `Posted`, `Deadline`, `Salary`, `Location`, `Exp (yrs)`, `Contract`, `OPT/CPT`, `Sponsors`,
   `Stage`, `Responsibilities`, then the academic columns `PI(s)`, `Department`, `University`, `Start`,
-  `Duration`, `Extension` and `Folder`. Table mode takes the **whole workspace**: the list and the sheet span
+  `Duration` and `Extension`. Table mode takes the **whole workspace**: the list and the sheet span
   the full width and the detail pane is hidden, so the cells get every pixel. `Stage`, `Board` (plus a `↗`
   link when the job has a board link), `Posted` (`3d ago` / `Today`), `Deadline` (a date plus an `Expired`,
   `Due today` or `Nd left` badge), `Contract` (`No` / `Yes` / `Yes (12m)`), `OPT/CPT`, `Sponsors`, `Salary`
@@ -523,13 +552,16 @@ is kept in `localStorage` under `appTracker.view`.
   no bucket can reach. Picking a bucket in a cell stores that bucket's label, which parses back into the
   same bucket, so existing records with a range such as `$120K–$150K` keep working and show the bucket their
   amount falls in ($120k–$130k). There is no `$200K+` choice; `listJobs` refuses one.
-- **Board labels** are short, single-concept names: the chip, the Board filter and the Boards panel read
-  `shortBoardLabel` (`src/domain/boardLabels.js`), so a raw bookmark title such as
+- **Board labels** are short, single-concept names: the chip and the Board filter read `shortBoardLabel`
+  (`src/domain/boardLabels.js`), so a raw bookmark title such as
   `Research Assistant Positions – not at the NBER | NBER` shows as `NBER`, `Search Jobs | U-M Careers` as
-  `U-M Careers` and `jobright.ai` as `Jobright`. The raw `sourceBoard` a record stores is never rewritten
-  (search, the CSV and the JSON backup still see the bookmark's own title), and the Board filter compares the
-  short forms of both sides, so the clean name finds every job of that board; two raw labels that shorten to
-  one name share a single dropdown entry with their counts added up.
+  `U-M Careers` and `jobright.ai` as `Jobright`. `recordBoardLabel` then resolves the board a record is
+  filtered and counted under: `NBER` for a record of the `NBER` bookmark folder, `conference` for a role
+  bookmarked by hand in the `jobs` folder (unless the board was picked by hand), else the short form of its
+  own label. The raw `sourceBoard` a record stores is never rewritten (search, the CSV and the JSON backup
+  still see the bookmark's own title), and the Board filter compares those resolved keys, so the clean name
+  finds every job of that board; two raw labels that shorten to one name share a single dropdown entry with
+  their counts added up.
 - **Sorts**: `Updated`, `Newest`, `Next action`, `Title`, `Board (A–Z)`, `Salary (High–Low)`,
   `Salary (Low–High)`, `F-1 Sponsorship`, `F-1 Sponsorship (Least first)`, `Newest posted`, `Soonest
   deadline`. Blank, `DOE` and unparseable salaries sort last in both directions; the salary parser reads
@@ -541,8 +573,9 @@ is kept in `localStorage` under `appTracker.view`.
   `sponsorshipStatus` (`confirmed` / `likely` / `unknown` / `unlikely`), `sponsorEvidence`,
   `responsibilities`, the academic fields `pis` (a list of names), `department`, `university`,
   `expectedStartDate`, `duration` and `extensionRange`, the parse report `parseStatus` (`''`, `ok`,
-  `unmatched`, `no-text-pdf` or `fetch-failed`), `parseConfidence` (0..1 or `null`) and `parseSnippet` (the
-  first 240 characters of the text that was read), and `sourceFolder` / `sourceTag` — all validated in
+  `unmatched`, `no-text-pdf`, `fetch-failed` or `js-shell`), `parseConfidence` (0..1 or `null`) and
+  `parseSnippet` (the 240-character preview of the chunk the retrieval pass leaned on), and `sourceFolder` /
+  `sourceTag` — all validated in
   `storage.js`, and the academic fields plus the folder are also filled in from an import or a posting page
   where they are still empty. `daysSince` and `daysUntil` (in `src/domain/dates.js`) are the shared day
   counters behind the badges, filters and sorts.
@@ -573,7 +606,7 @@ which reads the postings the browser hands it and keeps nothing but their Markdo
 | `/api/imports/brave` | `{ "snapshot": { items: [...], boards: [...] } }`, or `422` with the error envelope when the bookmarks file or folder is unusable; an item from the `NBER` folder also carries `sourceFolder`, `sourceTag` and whatever academic facts its title states |
 | `/api/imports/gmail` | `{ "snapshot": { "source": "gmail", "messages": [...], "items": [...] } }` (the same item shape the alert parser produces), `501 GMAIL_NOT_CONFIGURED` while `GMAIL_USER` / `GMAIL_APP_PASSWORD` are unset, `422 GMAIL_AUTH_FAILED` (with `authRequired: true`) when Google rejects the login, or `422 IMPORT_FAILED` when the search or the connection fails |
 | `/api/imports/alerts-file` | `{ "snapshot": { "source": "alerts_url", "urlHost", "exportedAt", "messageCount", "sizeBytes", "feed" } }` when the Apps Script web app URL is configured (or `"source": "alerts_file"` with `"fileName"` for a local copy; `feed` is the raw `apptracker-alerts.json` text the browser parses), `501 ALERTS_FILE_NOT_CONFIGURED` while neither `JOBTRACKER_ALERTS_URL` nor `JOBTRACKER_ALERTS_FILE` is set, or `422 IMPORT_FAILED` when the feed is missing, unreachable, too large, not JSON or has no `messages` list |
-| `/api/imports/job-pages` (`POST`) | takes `{ "urls": ["https://example.com/job/1"] }`, at most `MAX_BATCH_URLS` (12) links, and answers `{ "results": [{ "url", "ok", "reason", "board", "salaryRange", "salaryMin", "salaryMax", "authorization", "academic", "parseStatus", "parseConfidence", "snippet", "source", "markdownChars" }] }`, one entry per link in the order it was sent (`academic` holds only the PI-facing facts the posting states, and `{}` when it states none; `source` is `html` or `pdf`, `parseStatus` is `ok`, `unmatched`, `no-text-pdf` or `fetch-failed`); `400 VALIDATION_ERROR` (with `field: "urls"`) for a malformed body or a longer list. A page that answered 403, timed out or was neither HTML nor a PDF comes back with `ok: false` and its reason, never as a failed request |
+| `/api/imports/job-pages` (`POST`) | takes `{ "urls": ["https://example.com/job/1"] }`, at most `MAX_BATCH_URLS` (12) links, and answers `{ "results": [{ "url", "ok", "reason", "board", "salaryRange", "salaryMin", "salaryMax", "authorization", "academic", "parseStatus", "parseConfidence", "snippet", "source", "markdownChars", "fromCache" }] }`, one entry per link in the order it was sent (`academic` holds only the PI-facing facts the posting states, and `{}` when it states none; `source` is `html` or `pdf`, `parseStatus` is `ok`, `unmatched`, `no-text-pdf`, `fetch-failed` or `js-shell`, `fromCache` is true when the Markdown came out of the in-memory cache); `400 VALIDATION_ERROR` (with `field: "urls"`) for a malformed body or a longer list. A page that answered 403, timed out or was neither HTML nor a PDF comes back with `ok: false` and its reason, never as a failed request |
 | `/api/imports/markdown-cache` | `{ "snapshot": { "size", "entries": [{ "url", "source", "chars", "fetchedAt", "parseStatus", "preview" }] } }` for the Markdown this server run has normalised, one summary per posting with the first 200 characters of its text (`?preview=<n>` up to 4000); the whole text is never handed out, so a blank field can be checked against what the parser saw |
 
 Everything else is static: `/`, `/app.js`, `/storage.js`, `/styles.css`, `/favicon.svg`, `/seed.json`, and the twelve rule
@@ -636,15 +669,20 @@ first and fields second, so nothing parses raw markup or raw PDF bytes. One `ing
   caller;
 - keeps the **Markdown in an in-memory cache** (`src/import/markdownCache.js`, `MAX_CACHED_MARKDOWN` = 120
   entries, oldest dropped first), so a re-parse is a read and `GET /api/imports/markdown-cache` shows the
-  text each posting was turned into;
+  text each posting was turned into. The route reads that cache first (`preferCache`): a link this server run
+  has already normalised is re-parsed without a single network request (`fromCache: true` in the answer) and
+  only a link nobody has read yet is fetched again;
 - runs the **three-pass extractor** (`src/domain/academicExtract.js`) over that Markdown: pass 1 reads the
   shared header/label rules (over the title, every line and the whole text, plus `PI:`, `Advisor:`,
   `Supervisor:`, `Contact:`, `Reports to`), pass 2 runs an independent pattern family (plural
   `Professors A and B`, `between May and July 2027`, `the appointment is for one year`) and falls back to a
-  filename hint (`Ji PreDoc Ad 2026.pdf` → `Ji (filename)`) only when no pass found a PI, and pass 3 scores
-  the chunks with TF-IDF for the words each field asks about and re-reads the highest-scoring ones. A
-  configured `JOBTRACKER_EXTRACT_API_URL` swaps pass 3's ranking for an external scoring endpoint, falls
-  back to the local score on any failure, and is unset by default;
+  filename hint (`Ji PreDoc Ad 2026.pdf` → `Ji (filename)`) only when no pass found a PI, and pass 3 chunks
+  the Markdown by heading and paragraph (a heading stays with the lines it introduces) and scores each chunk
+  with a BM25-style TF-IDF for the words each field asks about — a rare word counts more, repetition
+  saturates, a short focused chunk outranks a long one, a whole-phrase hit counts most — then re-reads the
+  highest-scoring ones. A configured `JOBTRACKER_EXTRACT_API_URL` swaps pass 3's ranking for an external
+  scoring endpoint, falls back to the local score on any failure, and is unset by default; nothing heavy
+  runs locally;
 - keeps the **short salary range** and nothing more verbose (`$109K/yr - $214K/yr` → `$109K–$214K`,
   `$45/hr` → `$45/hr`), rejecting anything outside a plausible yearly band so a `$1` or a `$9,000,000` in
   nav text is not a salary, plus its numeric bounds capped at `MAX_SALARY_BOUND` ($200K) so they agree with
@@ -655,9 +693,12 @@ first and fields second, so nothing parses raw markup or raw PDF bytes. One `ing
   `authorization` and `work authorization` (whole words, so *optional* is not an OPT), and keeps **only the
   full sentence(s)** that match, at most three, each 25–240 characters, with a prose check that rejects
   fragments, nav chrome, cookie/privacy notices and anything carrying a URL;
-- reports a **parse status** (`ok`, `unmatched`, `no-text-pdf`, `fetch-failed`), a **confidence** in 0..1
-  (agreement between the passes raises it, a filename hint lowers it) and a short **snippet** of the text
-  that was read.
+- reports a **parse status** (`ok`, `unmatched`, `no-text-pdf`, `fetch-failed`, `js-shell`), a **confidence**
+  in 0..1 (agreement between the passes raises it, a filename hint lowers it) and a short **snippet** — the
+  highest-scoring chunk of the posting, so a blank cell can be read against the text that was actually
+  leaned on. `js-shell` is the answer for a page that answered with a template the browser was meant to fill
+  in: an Interfolio `{{$ctrl}}` binding, a "please enable JavaScript" notice, or a PeopleSoft page whose whole
+  text is its error line.
 
 `applyJobPageFacts` in `public/storage.js` merges the answers: a board, a salary, a sponsorship sentence or an
 academic field is filled in only where the row is still empty, a board you set by hand is never touched, and

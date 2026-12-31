@@ -14,13 +14,15 @@
  *   (a local synced copy; the URL wins when both are set). With neither set it
  *   answers 501. Both sources are read-only.
  * - POST /api/imports/job-pages  reads the posting pages of the rows the last
- *   alert merge inserted and answers one result per link: the board its host
+ *   alert merge inserted - and, when the user asks for a re-parse, of any rows
+ *   already tracked - and answers one result per link: the board its host
  *   belongs to, the short salary range with its bounds, the sponsorship
  *   sentence(s), the PI-facing academic fields and the parse report (status,
- *   confidence, text preview). The posting's Markdown is kept in the in-memory
- *   Markdown cache. Nothing is stored here - the browser fills in the empty
- *   fields of its own rows, and a page that cannot be read simply contributes
- *   nothing.
+ *   confidence, retrieved chunk preview). A link this server run has already
+ *   normalised is read out of the in-memory Markdown cache instead of the
+ *   network, so a re-parse costs no round trip. Nothing is stored here - the
+ *   browser fills in the empty fields of its own rows, and a page that cannot
+ *   be read simply contributes nothing.
  * - GET /api/imports/markdown-cache  answers what the Markdown cache holds for
  *   this server run: one summary per posting with the first part of its text,
  *   so a blank field can be checked against the text the parser actually saw.
@@ -203,7 +205,7 @@ export function registerImportRoutes(router, { config }) {
         { status: 400, field: 'urls' },
       );
     }
-    const results = await ingestJobPages(urls, { adapter });
+    const results = await ingestJobPages(urls, { adapter, preferCache: true });
     sendJson(ctx.res, 200, { results });
   });
 }

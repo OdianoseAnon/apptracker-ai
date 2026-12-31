@@ -1,9 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  CONFERENCE_BOARD_LABEL,
   MAX_SHORT_BOARD_CHARS,
   UNIFIED_BOARD_FOLDER,
   boardLabelKey,
+  isJobsFolderBookmark,
   recordBoardKey,
   recordBoardLabel,
   shortBoardLabel,
@@ -132,12 +134,32 @@ test('a record saved in the NBER bookmark folder is one NBER board whatever its 
   assert.equal(data.jobs[0].sourceFolder, 'NBER', 'the stored folder is kept for the record');
 });
 
-test('a merge keeps the raw board label so search and the exports are unaffected', () => {
+test('a jobs-folder bookmark is the conference board and keeps its raw board label', () => {
+  assert.equal(CONFERENCE_BOARD_LABEL, 'conference');
+  assert.equal(recordBoardLabel({ source: 'brave_bookmarks', sourceBoard: 'Search Jobs | U-M Careers' }), 'conference');
+  assert.equal(recordBoardLabel({ source: 'brave_bookmarks', sourceFolder: 'jobs', sourceBoard: 'linkedin' }), 'conference');
+  assert.equal(recordBoardLabel({ source: 'brave_bookmarks', sourceFolder: 'NBER', sourceBoard: 'Interfolio' }), 'NBER',
+    'the NBER folder still wins over the jobs-folder rule');
+  assert.equal(recordBoardLabel({ source: 'brave_bookmarks', sourceBoardManual: true, sourceBoard: 'linkedin' }), 'LinkedIn',
+    'a board the user chose by hand keeps their choice');
+  assert.equal(recordBoardLabel({ source: 'email_alert', ingestOrigin: 'email_alert', sourceBoard: 'linkedin' }), 'LinkedIn',
+    'an unvetted alert keeps its own board label');
+  assert.equal(
+    recordBoardLabel({ source: 'email_alert', ingestOrigin: 'email_alert', sourceFolder: 'jobs', sourceBoard: 'linkedin' }),
+    'LinkedIn',
+    'an alert is never read as a jobs-folder bookmark whatever folder it names',
+  );
+  assert.equal(isJobsFolderBookmark({ source: 'manual' }), false);
+  assert.equal(isJobsFolderBookmark({ source: 'email_alert', ingestOrigin: 'email_alert' }), false);
+  assert.equal(recordBoardKey({ source: 'brave_bookmarks' }), 'conference');
+
   const data = emptyData();
   mergeBookmarks(data, {
     items: [{ title: 'NBER predoc', url: 'https://www.nber.org/job-openings/1', board: 'Research Assistant Positions – not at the NBER | NBER' }],
     boards: [],
   }, '2026-01-01T00:00:00.000Z');
-  assert.equal(data.jobs[0].sourceBoard, 'Research Assistant Positions – not at the NBER | NBER');
-  assert.equal(listJobs(data, { board: 'NBER' }).length, 1);
+  assert.equal(data.jobs[0].sourceBoard, 'Research Assistant Positions – not at the NBER | NBER',
+    'the raw bookmark title stays in the record');
+  assert.equal(listJobs(data, { board: 'conference' }).length, 1, 'the board filter reads the one conference option');
+  assert.deepEqual(listBoards(data), [{ board: 'conference', count: 1 }]);
 });

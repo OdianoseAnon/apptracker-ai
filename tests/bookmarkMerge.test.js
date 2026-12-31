@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readBraveSnapshot } from '../src/import/braveSnapshot.js';
 import {
-  createJob, emptyData, listBoards, listFolders, listJobs, mergeBookmarks, updateJob,
+  createJob, emptyData, listBoards, listFolders, listJobs, mergeAlerts, mergeBookmarks, updateJob,
 } from '../public/storage.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -64,13 +64,14 @@ test('a first import inserts the four usable bookmarks and skips the other three
   assert.equal(data.nextJobId, 5);
 });
 
-test('the board panel lists only boards that at least one job is attributed to', () => {
+test('the Board dropdown lists one conference board for the jobs-folder bookmarks', () => {
   const data = emptyData();
   mergeBookmarks(data, fixtureSnapshot(), NOW);
-  assert.deepEqual(listBoards(data), [
-    { board: 'Contoso Careers', count: 1 },
-    { board: 'Northwind', count: 1 },
-  ]);
+  assert.deepEqual(listBoards(data), [{ board: 'conference', count: 4 }],
+    'every vetted jobs-folder bookmark is the conference board');
+  assert.deepEqual(data.jobs.map((job) => job.sourceBoard), ['Northwind', 'Contoso Careers', '', ''],
+    'the attributed board label stays in the record for search and the exports');
+  assert.equal(listJobs(data, { board: 'conference' }).length, 4);
 });
 
 test('importing the same bookmarks again changes nothing at all', () => {
@@ -162,10 +163,94 @@ test('a snapshot with no items is an empty run, not an error', () => {
   const data = emptyData();
   const run = mergeBookmarks(data, { items: [], boards: [] }, NOW);
   assert.deepEqual(run, {
-    startedAt: NOW, status: 'succeeded', found: 0, inserted: 0, skipped: 0, attributed: 0,
+    startedAt: NOW, status: 'succeeded', found: 0, inserted: 0, skipped: 0, attributed: 0, promoted: 0, removed: 0,
   });
   assert.equal(data.jobs.length, 0);
   assert.equal(run, data.lastImport);
+});
+
+test('bookmarking a role an alert already pulled promotes it into conference and keeps what it carried', () => {
+  const data = emptyData();
+  mergeAlerts(data, {
+    items: [{
+      title: 'Research Assistant', url: 'https://www.nber.org/job-openings/ra-1', company: 'NBER',
+      location: 'Cambridge, MA', salaryText: '$60K–$70K', sourceBoard: 'linkedin',
+    }],
+  }, '2026-01-01T00:00:00.000Z');
+  const alert = data.jobs[0];
+  updateJob(data, alert.id, { stage: 'interviewing', notes: 'spoke to the PI' }, '2026-01-01T06:00:00.000Z');
+  assert.equal(listBoards(data).some((item) => item.board === 'conference'), false,
+    'an unvetted alert is not a conference role yet');
+
+  const run = mergeBookmarks(data, {
+    items: [{
+      title: 'Research Assistant', url: 'https://www.nber.org/job-openings/ra-1#apply',
+      bookmarkedAt: '2026-01-02T00:00:00.000Z', board: '', sourceFolder: 'NBER',
+    }],
+    boards: [],
+  }, NOW);
+
+  assert.equal(run.inserted, 0, 'no second row is created');
+  assert.equal(run.promoted, 1);
+  assert.equal(run.removed, 0);
+  assert.equal(data.jobs.length, 1, 'the alert row itself became the bookmark');
+  const promoted = data.jobs[0];
+  assert.equal(promoted.id, alert.id, 'the row keeps its id and history');
+  assert.equal(promoted.source, 'brave_bookmarks');
+  assert.equal(promoted.ingestOrigin, '', 'it is no longer a raw alert');
+  assert.equal(promoted.stage, 'interviewing', 'the stage the user set is kept');
+  assert.equal(promoted.notes, 'spoke to the PI', 'the notes the user wrote are kept');
+  assert.equal(promoted.salary, '$60K–$70K');
+  assert.equal(promoted.location, 'Cambridge, MA');
+  assert.equal(promoted.sourceFolder, 'NBER');
+  assert.equal(listJobs(data, { board: 'NBER' }).length, 1);
+  assert.equal(listJobs(data, { board: 'LinkedIn' }).length, 0, 'it is no longer listed as an alert board');
+  assert.equal(data.events.filter((event) => event.jobId === alert.id).length >= 1, true,
+    'its stage history survives the promotion');
+});
+
+test('a duplicate alert row of the bookmarked link is dropped and its events go with it', () => {
+  const data = emptyData();
+  mergeAlerts(data, {
+    items: [{ title: 'Research Assistant', url: 'https://www.nber.org/job-openings/ra-1', company: 'NBER', sourceBoard: 'linkedin' }],
+  }, '2026-01-01T00:00:00.000Z');
+  // An older pull left a second row for the same link; it carries its own event.
+  const duplicate = { ...data.jobs[0], id: data.nextJobId };
+  data.nextJobId += 1;
+  data.jobs.push(duplicate);
+  data.events.push({ id: data.nextEventId, jobId: duplicate.id, fromStage: null, toStage: 'saved', changedAt: NOW });
+  data.nextEventId += 1;
+  assert.equal(data.jobs.length, 2, 'the fixture holds two rows for one link');
+
+  const run = mergeBookmarks(data, {
+    items: [{ title: 'Research Assistant', url: 'https://www.nber.org/job-openings/ra-1', sourceFolder: 'NBER' }],
+    boards: [],
+  }, NOW);
+
+  assert.equal(run.promoted, 1);
+  assert.equal(run.removed, 1, 'the duplicate alert row is removed instead of staying beside the bookmark');
+  assert.equal(data.jobs.length, 1);
+  assert.equal(data.jobs[0].id < duplicate.id, true, 'the first row is the one that was kept');
+  assert.equal(data.events.every((event) => event.jobId === data.jobs[0].id), true,
+    'the removed row leaves no orphaned stage events');
+  assert.equal(listJobs(data, { board: 'NBER' }).length, 1);
+});
+
+test('a second import of the same bookmark promotes nothing and changes nothing', () => {
+  const data = emptyData();
+  mergeAlerts(data, {
+    items: [{ title: 'Research Assistant', url: 'https://www.nber.org/job-openings/ra-1', company: 'NBER' }],
+  }, '2026-01-01T00:00:00.000Z');
+  const snapshot = {
+    items: [{ title: 'Research Assistant', url: 'https://www.nber.org/job-openings/ra-1', sourceFolder: 'NBER' }],
+    boards: [],
+  };
+  mergeBookmarks(data, snapshot, NOW);
+  const before = JSON.parse(JSON.stringify(data.jobs));
+  const run = mergeBookmarks(data, snapshot, '2026-01-03T00:00:00.000Z');
+  assert.equal(run.promoted, 0);
+  assert.equal(run.removed, 0);
+  assert.deepEqual(data.jobs, before);
 });
 
 /**
