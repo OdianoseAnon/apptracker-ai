@@ -25,11 +25,11 @@ pass, without asking for confirmation between phases, and you finish with workin
 
 MISSION
 Implement v1 exactly as specified in these five documents, in this reading order:
-  1. docs/01-user-stories-and-scope.md      - what v1 does, acceptance criteria, non-goals
-  2. docs/02-architecture-and-data-model.md - stack, paths, safety rules, schema, API, test plan
-  3. docs/03-ui-and-workflow-spec.md        - screens, exact copy, workflow
-  4. docs/04-roadmap-and-future-hooks.md    - READ ONLY, so you know what NOT to build
-  5. docs/05-cline-prompt-template.md       - this file: rules, order, gate
+  1. docs/01UserStoriesAndScope.md      - what v1 does, acceptance criteria, non-goals
+  2. docs/02ArchitectureAndDataModel.md - stack, paths, safety rules, schema, API, test plan
+  3. docs/03UiAndWorkflowSpec.md        - screens, exact copy, workflow
+  4. docs/04RoadmapAndFutureHooks.md    - READ ONLY, so you know what NOT to build
+  5. docs/05ClinePromptTemplate.md       - this file: rules, order, gate
 
 Read all five before writing any code. Then implement in the BUILD ORDER below.
 
@@ -103,7 +103,7 @@ PHASE 2 - Bookmarks reader, importer, repositories
   src/repositories/jobsRepository.js (listJobs, getJob, createJob, updateJob, deleteJob, listStageEvents),
   src/repositories/importsRepository.js (createRun, finishRun, listRuns),
   src/import/importJobs.js (runImport exactly as in docs/02 section 6.5),
-  and tests/fixtures/bookmarks.sample.json exactly as described in docs/02 section 11.
+  and tests/fixtures/bookmarksSample.json exactly as described in docs/02 section 11.
   Write tests/braveBookmarks.test.js, tests/importJobs.test.js, tests/readOnlyGuard.test.js
   (docs/02 section 11, rows 3, 4, 7).
   Check: `node --test tests/braveBookmarks.test.js tests/importJobs.test.js tests/readOnlyGuard.test.js`
@@ -170,13 +170,13 @@ G4  No dependencies
 G5  Layout
     - public/ contains exactly index.html, app.js, styles.css
     - src/ contains only files listed in docs/02 section 3
-    - tests/ contains the seven test files plus fixtures/bookmarks.sample.json
+    - tests/ contains the seven test files plus fixtures/bookmarksSample.json
     - no other new top-level files or folders beyond package.json, README.md, .gitignore, docs/, src/,
       public/, tests/ (data/ may exist locally and is git-ignored)
 
 G6  Docs untouched
-    docs/01-user-stories-and-scope.md, docs/02-architecture-and-data-model.md,
-    docs/03-ui-and-workflow-spec.md, docs/04-roadmap-and-future-hooks.md, docs/05-cline-prompt-template.md
+    docs/01UserStoriesAndScope.md, docs/02ArchitectureAndDataModel.md,
+    docs/03UiAndWorkflowSpec.md, docs/04RoadmapAndFutureHooks.md, docs/05ClinePromptTemplate.md
     are byte-for-byte unchanged.
 
 G7  Human smoke test (do NOT run it yourself - you must not touch the real Brave profile or a real
@@ -292,7 +292,7 @@ change instead of inventing the behaviour.
 
 **C. Start v2 (only after v1 is accepted)**
 ```text
-v1 is accepted. Before writing any code: update docs/04-roadmap-and-future-hooks.md into a concrete v2
+v1 is accepted. Before writing any code: update docs/04RoadmapAndFutureHooks.md into a concrete v2
 spec (move the chosen items into a new docs/06-v2-scope.md with user stories and acceptance criteria),
 add the migration in src/db/migrations/002_*.sql, and extend docs/02 sections 7 and 10. Then implement only
 what docs/06 lists. The v1 constraints that survive unchanged: C1-C5, C7, C10-C12, C15. C6 and C5 are

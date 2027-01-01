@@ -144,3 +144,20 @@ test('JOBTRACKER_ALERTS_URL is optional, validated, and both web-app keys are al
     'the startup error never echoes a token that sat in the query string',
   );
 });
+
+test('the extraction retrieval endpoint is off unless JOBTRACKER_EXTRACT_API_URL is set', () => {
+  const bare = loadConfig({}, { envFile: null });
+  assert.deepEqual(bare.extract, { apiUrl: null, apiKey: '', }, 'the bundled TF-IDF score is the default');
+
+  const set = loadConfig({
+    JOBTRACKER_EXTRACT_API_URL: 'https://extract.example/rank',
+    JOBTRACKER_EXTRACT_API_KEY: 'secret',
+  }, { envFile: null });
+  assert.equal(set.extract.apiUrl, 'https://extract.example/rank');
+  assert.equal(set.extract.apiKey, 'secret');
+
+  assert.throws(
+    () => loadConfig({ JOBTRACKER_EXTRACT_API_URL: 'ftp://extract.example/rank' }, { envFile: null }),
+    /JOBTRACKER_EXTRACT_API_URL/,
+  );
+});

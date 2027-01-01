@@ -48,9 +48,13 @@ test('the Board badge and the Board detail row are drawn only for a job that has
   assert.ok(JS.includes('function boardOf(job)'));
   assert.ok(JS.includes('const board = boardOf(job);'));
   assert.ok(JS.includes("if (board !== '') line2.appendChild(boardBadge(board));"));
-  assert.ok(JS.includes("if (board !== '') addRow(meta, 'Board', boardValue(job, board));"));
+  assert.ok(
+    JS.includes("if (board !== '') addRow(dl, 'Board', boardValue(job, shortBoardLabel(board) || board));"),
+    'the Board row sits in the provenance block, behind the disclosure',
+  );
   assert.ok(!JS.includes('boardBadge(job.sourceBoard)'), 'no badge straight from the raw field');
   assert.ok(!JS.includes("addTextRow(meta, 'Board', job.sourceBoard)"), 'no blank Board row');
+  assert.equal(JS.includes("addRow(meta, 'Board'"), false, 'the Board row is no longer on the face of the pane');
 });
 
 test('boardPresetsOf tolerates a payload without presets', () => {
@@ -141,8 +145,8 @@ test('index.html carries the view toggle, the new filters and the table shell', 
   for (const text of ['Cards', 'Table', '1-Yr Contract', 'Has salary']) {
     assert.ok(html.includes(text), `index.html must carry the label "${text}"`);
   }
-  assert.match(html, /<button type="button" id="view-cards" class="button view-button" aria-pressed="true">Cards<\/button>/);
-  assert.match(html, /<button type="button" id="view-table" class="button view-button" aria-pressed="false">Table<\/button>/);
+  assert.match(html, /<button type="button" id="view-cards" class="button icon-button view-button" aria-pressed="true" aria-label="Cards" title="Cards view"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-cards"><\/use><\/svg><span class="sr-only">Cards<\/span><\/button>/);
+  assert.match(html, /<button type="button" id="view-table" class="button icon-button view-button" aria-pressed="false" aria-label="Table" title="Table view"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-table"><\/use><\/svg><span class="sr-only">Table<\/span><\/button>/);
   assert.match(html, /<main class="layout" id="layout" data-view="cards">/);
   assert.match(
     html,
@@ -185,7 +189,7 @@ test('app.js keeps Table rows whole: the sheet gets the row, details slide in on
   assert.ok(JS.includes("if (next === 'table') state.inspectorOpen = false;"));
   assert.ok(JS.includes('function closeInspector()'));
   assert.ok(JS.includes('function inspectorBar()'));
-  assert.ok(JS.includes("text: 'Inspect',"), 'each row carries a quick Inspect action');
+  assert.ok(JS.includes("'aria-label': `Inspect ${job.title}`,"), 'each row carries an icon-only Inspect action that names its job');
   assert.ok(JS.includes("className: 'inspector-bar'"));
   assert.ok(!JS.includes('innerHTML'), 'the inspector is built with el(), never HTML strings');
 
@@ -202,7 +206,8 @@ test('the pane split and the column widths each persist under their own key', ()
   assert.ok(JS.includes("dom.layout.style.setProperty('--split-list'"));
   assert.ok(JS.includes("dom.layout.style.setProperty('--split-detail'"));
   assert.ok(JS.includes('dom.splitter.setAttribute(\'aria-valuenow\''));
-  assert.ok(JS.includes('dom.table.style.width = `${total}px`;'));
+  assert.equal(JS.includes('dom.table.style.width ='), false,
+    'the sheet stretches to the pane instead of being pinned to a pixel width');
   assert.ok(JS.includes('dom.table.insertBefore(group, dom.tableHead);'));
   for (const name of [
     'columnWidthOf', 'applyColumnWidths', 'renderColumnGroup', 'columnResizer',
@@ -331,6 +336,7 @@ test('index.html and app.js wire the manual alert dialog, the Source filter and 
   assert.ok(CSS.includes('.job-row.is-new-alert button.row'));
   assert.ok(CSS.includes('#jobs-table tbody tr.is-new-alert td'));
   assert.ok(CSS.includes('.badge-new-alert'));
+  assert.ok(CSS.includes('.new-alert-dot'), 'the sheet marks a new alert with a dot instead of a word');
   assert.ok(CSS.includes('.alerts-dialog'));
 });
 
@@ -339,7 +345,11 @@ test('index.html and app.js wire the Posted/Deadline columns, filters and the on
   for (const id of ['pull-gmail', 'posted-within', 'deadline-filter']) {
     assert.ok(html.includes(`id="${id}"`), `index.html must define id="${id}"`);
   }
-  assert.match(html, /<button type="button" id="pull-gmail" class="button">Pull Alerts<\/button>/);
+  assert.match(
+    html,
+    /<button type="button" id="pull-gmail" class="button icon-button menu-action" aria-label="Pull Alerts" title="Pull Alerts">/,
+    'Pull Alerts is an icon button in the drawer, its words carried by aria-label and title',
+  );
   for (const label of ['24h (≤1d)', '3 days', '7 days', '14 days', '30 days', 'Upcoming only', 'Due in ≤7d', 'Has deadline']) {
     assert.ok(html.includes(label), `the date filters must offer "${label}"`);
   }
@@ -402,11 +412,16 @@ test('app.js and storage.js pull the Apps Script feed, keep the seen ledger and 
 
 test('Pull Alerts is the one alerts button: it pulls by itself and keeps the manual dialog behind a banner link', () => {
   const html = fs.readFileSync(path.join(HERE, '..', 'public', 'index.html'), 'utf8');
-  const alertButtons = html.match(/<button type="button" id="[^"]+" class="button[^"]*">[^<]*alert[^<]*<\/button>/gi) ?? [];
+  // Every button in the masthead (drawer included) whose words or whose label
+  // mention an alert, by id. The manual dialog below the masthead is not counted.
+  const masthead = html.slice(0, html.indexOf('</header>'));
+  const alertButtons = [...masthead.matchAll(/<button\b([^>]*)>([\s\S]*?)<\/button>/g)]
+    .filter(([, attrs, inner]) => /alert/i.test(attrs) || /alert/i.test(inner))
+    .map(([, attrs]) => (attrs.match(/id="([^"]+)"/) ?? [null, '(no id)'])[1]);
   assert.deepEqual(
-    alertButtons.map((button) => button.match(/id="([^"]+)"/)[1]),
+    alertButtons,
     ['pull-gmail'],
-    'the header keeps exactly one alerts button, and it is Pull Alerts',
+    'the masthead keeps exactly one alerts button, and it is Pull Alerts',
   );
 
   const match = JS.match(/async function pullAlerts\(\) \{[\s\S]*?\n\}/);
@@ -436,27 +451,54 @@ test('Pull Alerts is the one alerts button: it pulls by itself and keeps the man
   assert.ok(html.includes('apptracker-alerts.json'), 'the dialog still explains the manual paste / .eml / .json options');
 });
 
-test('the secondary actions live in a ☰ Menu drawer, not in the header row', () => {
+test('the secondary actions live in an icon-only drawer, not in the header row', () => {
   const html = fs.readFileSync(path.join(HERE, '..', 'public', 'index.html'), 'utf8');
   assert.match(
     html,
-    /<button type="button" id="menu-toggle" class="button menu-toggle" aria-expanded="false" aria-controls="menu-drawer">☰ Menu<\/button>/,
+    /<button type="button" id="menu-toggle" class="button icon-button menu-toggle" aria-expanded="false" aria-controls="menu-drawer" aria-label="Menu" title="Menu">/,
+    'the drawer toggle is an icon whose name is in aria-label',
   );
   assert.match(html, /<div id="menu-drawer" class="menu-drawer" role="group" aria-label="Menu" hidden>/);
 
   const drawerStart = html.indexOf('<div id="menu-drawer"');
   const drawer = html.slice(drawerStart, html.indexOf('</header>'));
   for (const id of [
-    'import-brave', 'pull-gmail', 'export-json', 'export-csv', 'import-json', 'import-file',
-    'archive-toggle', 'theme-toggle', 'wipe-all',
+    'import-format', 'import-run', 'import-file', 'export-format', 'export-run',
+    'pull-gmail', 'archive-toggle', 'theme-toggle', 'wipe-all',
   ]) {
     assert.ok(drawer.includes(`id="${id}"`), `the drawer must hold ${id}`);
   }
+  // One format choice per action: the two pairs replace the four export buttons.
+  assert.match(
+    drawer,
+    /<select id="import-format" class="menu-select">\s*<option value="brave">Brave<\/option>\s*<option value="json">JSON<\/option>\s*<\/select>/,
+  );
+  assert.match(
+    drawer,
+    /<select id="export-format" class="menu-select" title="[^"]+">\s*<option value="json">JSON<\/option>\s*<option value="csv">CSV<\/option>\s*<option value="pdf">PDF Table<\/option>\s*<\/select>/,
+    'the export group lists the PDF table by its full name beside JSON and CSV',
+  );
+  for (const gone of ['export-json', 'export-csv', 'export-pdf', 'import-brave', 'import-json']) {
+    assert.equal(html.includes(`id="${gone}"`), false, `the old ${gone} button is gone`);
+  }
+
   const headerRow = html.slice(html.indexOf('<header class="app-header">'), drawerStart);
-  for (const id of ['add-job', 'menu-toggle', 'last-import']) {
+  for (const id of ['menu-toggle', 'last-import']) {
     assert.ok(headerRow.includes(`id="${id}"`), `the header row keeps only ${id}`);
   }
   assert.equal(headerRow.includes('id="wipe-all"'), false, 'Delete all data sits behind the menu');
+  assert.equal(headerRow.includes('id="add-job"'), false, 'Add job moved to the toolbar');
+
+  // Every control in the masthead is an icon with its words in aria-label: no
+  // button in the header row or the drawer is a word.
+  const controls = [...(headerRow + drawer).matchAll(/<button\b([^>]*)>([\s\S]*?)<\/button>/g)];
+  assert.ok(controls.length >= 7, 'the masthead carries the toggle and the drawer actions');
+  for (const [, attrs, inner] of controls) {
+    assert.match(attrs, /class="[^"]*\bicon-button\b[^"]*"/, `a masthead control is an icon button: ${attrs.trim()}`);
+    assert.match(attrs, /aria-label="[^"]+"/, `a masthead control names itself: ${attrs.trim()}`);
+    assert.match(attrs, /title="[^"]+"/, `a masthead control carries a tooltip: ${attrs.trim()}`);
+    assert.ok(inner.startsWith('<svg class="icon"'), `a masthead control draws a glyph, not a word: ${inner.slice(0, 40)}`);
+  }
 
   for (const call of [
     'function renderMenu(',
@@ -465,11 +507,103 @@ test('the secondary actions live in a ☰ Menu drawer, not in the header row', (
     "dom.menuToggle.addEventListener('click', toggleMenu);",
     'dom.menuDrawer.hidden = !state.menuOpen;',
     "dom.menuToggle.setAttribute('aria-expanded', state.menuOpen ? 'true' : 'false');",
+    'function runChosenImport(',
+    'function runChosenExport(',
+    "dom.importRun.addEventListener('click', runChosenImport);",
+    "dom.exportRun.addEventListener('click', runChosenExport);",
+    "if (dom.importFormat.value === 'json') {",
+    'const format = dom.exportFormat.value;',
+    "if (format === 'csv') exportCsv();",
+    "else if (format === 'pdf') exportPdf();",
   ]) {
     assert.ok(JS.includes(call), `app.js must contain ${call}`);
   }
   assert.ok(CSS.includes('.menu-drawer {'), 'the drawer has its own layout');
   assert.ok(CSS.includes('.menu-toggle[aria-expanded="true"]'), 'the open drawer button is marked');
+  assert.ok(CSS.includes('.menu-group {'), 'the drawer groups each action with its format choice');
+  assert.ok(CSS.includes('.menu-select {'), 'the format select in the drawer has its own rule');
+});
+
+test('the search field is an icon-away box that opens on request, keeps its query and closes on Escape', () => {
+  const html = fs.readFileSync(path.join(HERE, '..', 'public', 'index.html'), 'utf8');
+  assert.match(
+    html,
+    /<button type="button" id="search-toggle" class="button icon-button search-toggle" aria-expanded="false" aria-controls="search" aria-label="Search jobs" title="Search jobs">/,
+  );
+  assert.match(html, /<div id="search-box" class="search-box" hidden>/);
+  assert.match(
+    html,
+    /<input type="search" id="search" class="search" placeholder="Search jobs…" aria-label="Search jobs" autocomplete="off">/,
+  );
+  const row = html.slice(html.indexOf('<div class="toolbar-row">'), html.indexOf('<div class="filters"'));
+  assert.ok(row.includes('id="search-toggle"'), 'the search icon sits in the toolbar row');
+  assert.ok(row.includes('id="search-box"'), 'the box it reveals sits beside it, not in the filter bar');
+
+  for (const call of [
+    'function renderSearch()',
+    'function toggleSearch()',
+    'function clearSearch()',
+    "const open = state.searchOpen === true || state.filters.q.trim() !== '';",
+    'dom.searchBox.hidden = !open;',
+    "dom.searchToggle.setAttribute('aria-expanded', open ? 'true' : 'false');",
+    "dom.searchToggle.classList.toggle('is-active', open);",
+    'state.searchOpen = open;',
+    'if (open) dom.search.focus();',
+    "dom.searchToggle.addEventListener('click', toggleSearch);",
+    'state.filters.q = dom.search.value;',
+    "if (event.key !== 'Escape') return;",
+    'state.searchOpen = false;',
+    'searchOpen: false,',
+    'renderSearch();',
+  ]) {
+    assert.ok(JS.includes(call), `app.js must contain ${call}`);
+  }
+  // A search with words in it is never collapsed out of sight.
+  assert.ok(JS.includes("const open = state.searchOpen === true || state.filters.q.trim() !== '';"),
+    'a live query forces the box open');
+  assert.ok(CSS.includes('.search-box {'), 'the revealed box has its own rule');
+  assert.ok(CSS.includes('.toolbar-row .search-box'), 'the box takes its place in the toolbar row when it opens');
+});
+
+test('the inspector opens on its core rows: the academic and provenance details start closed', () => {
+  for (const call of [
+    "const DISCLOSURE_KEYS = Object.freeze(['academic', 'provenance']);",
+    'function disclosure(key, label, block)',
+    'function provenanceBlock(job)',
+    'function academicBlock(job)',
+    'const open = state.disclosures[key] === true;',
+    "className: 'button disclosure-toggle',",
+    "'aria-expanded': open ? 'true' : 'false',",
+    "'aria-controls': `disclosure-${key}`,",
+    'block.id = `disclosure-${key}`;',
+    'block.hidden = !open;',
+    'const next = state.disclosures[key] !== true;',
+    'if (state.disclosureJob !== job.id) {',
+    'state.disclosures = Object.fromEntries(DISCLOSURE_KEYS.map((key) => [key, false]));',
+    "pane.appendChild(disclosure('academic', 'Academic details', academicBlock(job)));",
+    "pane.appendChild(disclosure('provenance', 'Provenance', provenanceBlock(job)));",
+    'disclosures: {},',
+    'disclosureJob: null,',
+  ]) {
+    assert.ok(JS.includes(call), `app.js must contain ${call}`);
+  }
+  // Both blocks start closed: the map is built false for every key, and a different
+  // record starts over.
+  assert.equal(/\[key, true\]/.test(JS), false, 'no disclosure starts open');
+  // The provenance block is the one that carries the source, the board and the history.
+  for (const row of ["addTextRow(dl, 'Source', SOURCE_LABELS[job.source] ?? job.source);",
+    "addTextRow(dl, 'History', historyLine(state.detail.events));"]) {
+    assert.ok(JS.includes(row), `the provenance block must hold ${row}`);
+  }
+  // The academic rows - state, city and the rest - stay nested in the academic block.
+  assert.ok(JS.includes('for (const column of ACADEMIC_COLUMNS) {'), 'the academic rows are drawn per column');
+  assert.ok(JS.includes('pane.appendChild(fields);') && JS.indexOf('pane.appendChild(fields);') < JS.indexOf('disclosure(\'academic\''),
+    'the core rows come first and the disclosures sit below them');
+
+  assert.ok(CSS.includes('.detail-disclosure {'), 'the disclosure wrapper has its own rule');
+  assert.ok(CSS.includes('.disclosure-toggle {'), 'the disclosure button has its own rule');
+  assert.ok(CSS.includes('.disclosure-toggle[aria-expanded="true"]'), 'an open disclosure is marked');
+  assert.ok(CSS.includes('.disclosure-mark {'), 'the open/closed mark is styled');
 });
 
 test('a Rejected job is archived out of the active list and comes back through the Archive view', () => {
@@ -502,26 +636,31 @@ test('a Rejected job is archived out of the active list and comes back through t
   assert.ok(JS.includes('Nothing archived'), 'the empty Archive explains itself');
 });
 
-test('the Salary filter stops at $200K and the Location input offers the US dropdown', () => {
+test('the Salary filter offers $10k buckets to $200k and the Location filter is a state dropdown', () => {
   const html = fs.readFileSync(path.join(HERE, '..', 'public', 'index.html'), 'utf8');
-  assert.ok(JS.includes("dom.salaryRange.appendChild(el('option', { text: 'Any', attrs: { value: '' } }));"));
-  assert.ok(JS.includes('for (const range of state.meta.salaryRanges) {'), 'the brackets come from SALARY_RANGES');
-  assert.equal(JS.includes('$200K+'), false, 'no $200K+ choice is drawn by the page');
   assert.match(html, /<select id="salary-range"><\/select>/);
-  assert.match(
-    html,
-    /<input type="text" id="location-filter" class="location-filter" list="us-locations" placeholder="City, ST or Remote" autocomplete="off">/,
-  );
-  assert.match(html, /<datalist id="us-locations"><\/datalist>/);
+  assert.match(html, /<select id="location-filter"><\/select>/);
+  assert.match(html, /<select id="city-filter" class="city-filter"><\/select>/);
+  assert.equal(html.includes('<datalist'), false, 'no free-text datalist is left in the page');
+  assert.equal(html.includes('type="text" id="location-filter"'), false, 'the free-text location input is gone');
+  assert.equal(JS.includes('$200K+'), false, 'no $200K+ choice is drawn by the page');
+  assert.equal(JS.includes('textCellInput'), false, 'the free-text table cell input is gone');
   for (const call of [
     'function locationField()',
     'grid.appendChild(locationField());',
-    "input.setAttribute('list', 'us-locations');",
-    "if (columnId === 'location') return textCellInput(job, 'location', 'us-locations');",
-    'for (const place of US_CITY_STATES) {',
+    'grid.appendChild(salaryField());',
+    'for (const option of US_LOCATION_FILTER_OPTIONS) {',
+    'for (const option of state.meta.salaryOptions) {',
+    'function salaryCell(job)',
+    'function locationCell(job)',
+    "if (columnId === 'salary') return salaryCell(job);",
+    "if (columnId === 'location') return locationCell(job);",
+    'function boardGroups()',
   ]) {
     assert.ok(JS.includes(call), `app.js must contain ${call}`);
   }
+  assert.match(CSS, /\.filters \{[^}]*flex-wrap: wrap;/, 'the filter bar wraps instead of clipping');
+  assert.equal(/\.filters \{[^}]*overflow-x: auto/.test(CSS), false, 'the filter bar never scrolls sideways');
 });
 
 test('every card and every table row carries its own Delete button and its board tint', () => {
@@ -554,8 +693,9 @@ test('every card and every table row carries its own Delete button and its board
   assert.ok(newAlertCard !== null, 'the new-alert card rule exists');
   assert.equal(newAlertCard[1].includes('background'), false,
     'a board tint is never painted over by the new-alert cue - the accent edge and the badge say it is new');
-  assert.ok(JS.includes("if (isNewAlert(job)) wrapper.appendChild(el('span', { className: 'badge badge-new-alert', text: 'New alert' }));"),
-    'the table marks a new alert with the same badge');
+  assert.ok(JS.includes("className: 'new-alert-dot',"), 'the table marks a new alert with a dot beside its title');
+  assert.ok(JS.includes("attrs: { role: 'img', 'aria-label': 'New alert', title: 'Pulled from a job-alert email and not opened yet' },"),
+    'the dot still says \"New alert\" to a screen reader');
   assert.ok(CSS.includes('#jobs-table tbody tr.is-new-alert td:first-child'), 'the table row keeps its accent edge');
 });
 
@@ -597,9 +737,10 @@ test('a pull reads the posting pages of the rows it just inserted and the merge 
     'async function postJson(path, body)',
     'function newUrlsSince(before)',
     'function pageFillNote(filled)',
+    'async function readPostingPages(urls)',
     'async function fillInFromPostingPages(urls)',
     "const answer = await postJson('/api/imports/job-pages', { urls: batch });",
-    'updated += applyJobPageFacts(state.data, results).updated;',
+    'const updated = applyJobPageFacts(state.data, results).updated;',
     'const before = new Set(state.data.jobs.map((job) => job.url));',
     'await finishAlertImport(items);',
     'const filled = await fillInFromPostingPages(newUrlsSince(before));',
@@ -624,12 +765,81 @@ test('a pull reads the posting pages of the rows it just inserted and the merge 
   assert.equal(browserBatch, serverBatch, 'the browser asks for no more links than the route accepts');
   assert.equal(browserBatch > 0, true);
 
-  const batchLoop = JS.match(/async function fillInFromPostingPages\(urls\) \{[\s\S]*?\n\}/);
-  assert.ok(batchLoop !== null, 'app.js must define fillInFromPostingPages');
+  const batchLoop = JS.match(/async function readPostingPages\(urls\) \{[\s\S]*?\n\}/);
+  assert.ok(batchLoop !== null, 'app.js must define readPostingPages');
   assert.ok(batchLoop[0].includes('start += JOB_PAGE_BATCH'), 'the links go out in batches, never in one long list');
   assert.ok(batchLoop[0].includes('} catch {'), 'a failed batch leaves the merge that already happened alone');
-  assert.ok(batchLoop[0].indexOf('persist()') > batchLoop[0].indexOf('applyJobPageFacts'),
+
+  const fillIn = JS.match(/async function fillInFromPostingPages\(urls\) \{[\s\S]*?\n\}/);
+  assert.ok(fillIn !== null, 'app.js must define fillInFromPostingPages');
+  assert.ok(fillIn[0].indexOf('persist()') > fillIn[0].indexOf('applyJobPageFacts'),
     'nothing is saved until some row was filled in');
+});
+
+test('a row or the whole view can be re-parsed and the report says why a field stayed blank', () => {
+  const html = fs.readFileSync(path.join(HERE, '..', 'public', 'index.html'), 'utf8');
+  const ingest = fs.readFileSync(path.join(HERE, '..', 'src', 'import', 'jobPageIngest.js'), 'utf8');
+  const routes = fs.readFileSync(path.join(HERE, '..', 'src', 'http', 'routes', 'imports.js'), 'utf8');
+
+  assert.match(
+    html,
+    /<button type="button" id="reparse-view" class="button icon-button reparse-view" aria-label="Re-parse the roles on screen" title="Re-parse the roles on screen"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-reparse"><\/use><\/svg><\/button>/,
+    'the toolbar carries an icon-only Re-parse button',
+  );
+  assert.ok(html.includes('<symbol id="i-reparse"'), 'the glyph is defined with the other icons');
+  const row = html.slice(html.indexOf('<div class="toolbar-row">'), html.indexOf('<div class="filters"'));
+  assert.ok(row.includes('id="reparse-view"'), 'the Re-parse button sits in the toolbar row');
+
+  for (const call of [
+    'const MAX_REPARSE_URLS = 48;',
+    "dom.reparseView = document.getElementById('reparse-view');",
+    "dom.reparseView.addEventListener('click', reparseView);",
+    'function renderReparse()',
+    'function onScreenUrls()',
+    'async function reparsePostingPages(urls)',
+    'function reparseNote(report)',
+    'async function reparseView()',
+    'async function reparseJob(job)',
+    "const results = await readPostingPages(list);",
+    'const outcome = applyJobPageFacts(state.data, results);',
+    "className: 'button reparse-button',",
+    "text: state.busy.reparse ? 'Re-parsing…' : 'Re-parse',",
+    "reparseButton.addEventListener('click', () => reparseJob(job));",
+    'reparse: false },',
+    "dom.reparseView.classList.toggle('is-busy', state.busy.reparse);",
+  ]) {
+    assert.ok(JS.includes(call), `app.js must contain ${call}`);
+  }
+  assert.ok(CSS.includes('.icon-button.is-busy {'), 'the busy state is styled flat, like the other icon states');
+  assert.equal(JS.includes('const before = new Set(state.data.jobs.map((job) => job.url)); await reparse'), false,
+    'the pull flow is unchanged');
+  // The cache is what makes a second pass cheap: the route asks for it and the
+  // fetcher serves it before it touches the network.
+  assert.ok(routes.includes('ingestJobPages(urls, { adapter, preferCache: true })'),
+    'the route prefers the cached Markdown');
+  assert.ok(ingest.includes('const preferCache = settings.preferCache === true;'),
+    'the fetcher reads the cache only when it is asked to');
+  assert.ok(ingest.includes('const cached = cachedMarkdownOf(url);'),
+    'a re-parse of a cached link is a read, not a download');
+  assert.equal(ingest.includes('preferCache = true'), false, 'the default stays a real fetch');
+
+  const labelsAt = JS.indexOf('const PARSE_STATUS_LABELS');
+  const labelsEnd = JS.indexOf('});', labelsAt) + 3;
+  const noteAt = JS.indexOf('function reparseNote(report)');
+  const noteEnd = JS.indexOf('\n}', noteAt) + 2;
+  const reparseNote = new Function(
+    `${JS.slice(labelsAt, labelsEnd)}\n${JS.slice(noteAt, noteEnd)}\nreturn reparseNote;`,
+  )();
+  assert.equal(reparseNote({ matched: 0, filled: 0, statuses: {} }), 'No posting page was re-read.');
+  assert.equal(
+    reparseNote({ matched: 1, filled: 1, statuses: { ok: 1 } }),
+    'Re-parsed 1 role · filled in 1 · Text read 1.',
+  );
+  assert.equal(
+    reparseNote({ matched: 2, filled: 0, statuses: { unmatched: 1, 'js-shell': 1 } }),
+    'Re-parsed 2 roles · nothing new to fill in · No field matched 1, JavaScript-only page 1.',
+  );
+  assert.ok(JS.includes("'js-shell': 'JavaScript-only page',"), 'a JavaScript shell says so in the inspector');
 });
 
 test('each table header opens a condition menu that writes to the view state and reloads the list', () => {

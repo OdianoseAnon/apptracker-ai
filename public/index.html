@@ -20,96 +20,132 @@
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 </head>
 <body>
+  <svg class="icon-defs" aria-hidden="true" focusable="false">
+    <symbol id="i-menu" viewBox="0 0 16 16"><path d="M3 4h10M3 8h10M3 12h10"/></symbol>
+    <symbol id="i-import" viewBox="0 0 16 16"><path d="M8 2v8M5 7l3 3 3-3M3 14h10"/></symbol>
+    <symbol id="i-export" viewBox="0 0 16 16"><path d="M8 10V2M5 5l3-3 3 3M3 14h10"/></symbol>
+    <symbol id="i-alerts" viewBox="0 0 16 16"><path d="M12 9a4.5 4.5 0 1 1-1-3M12 2v3H9"/></symbol>
+    <symbol id="i-archive" viewBox="0 0 16 16"><path d="M2 4h12v3H2zM3 7v6h10V7M6 10h4"/></symbol>
+    <symbol id="i-theme" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><path d="M8 2.5a5.5 5.5 0 0 1 0 11z" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 16 16"><path d="M2 4h12M6 4V2h4v2M4 4l1 10h6l1-10"/></symbol>
+    <symbol id="i-add" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></symbol>
+    <symbol id="i-cards" viewBox="0 0 16 16"><path d="M2 3h12v4H2zM2 9h12v4H2z"/></symbol>
+    <symbol id="i-table" viewBox="0 0 16 16"><path d="M2 3h12v10H2zM2 7h12M2 11h12M7 3v10"/></symbol>
+    <symbol id="i-columns" viewBox="0 0 16 16"><path d="M2 3h12v10H2zM7 3v10"/></symbol>
+    <symbol id="i-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4"/><path d="M10 10l4 4"/></symbol>
+    <symbol id="i-filters" viewBox="0 0 16 16"><path d="M2 5h12M2 11h12M5 3v4M11 9v4"/></symbol>
+    <symbol id="i-reparse" viewBox="0 0 16 16"><path d="M13.5 8a5.5 5.5 0 1 1-1.7-4M13.5 2.5V6H10"/></symbol>
+  </svg>
   <header class="app-header">
     <h1>Job Tracker</h1>
-    <button type="button" id="add-job" class="button primary">+ Add job</button>
-    <button type="button" id="menu-toggle" class="button menu-toggle" aria-expanded="false" aria-controls="menu-drawer">☰ Menu</button>
     <p id="last-import" class="last-import" aria-live="polite" hidden></p>
+    <button type="button" id="menu-toggle" class="button icon-button menu-toggle" aria-expanded="false" aria-controls="menu-drawer" aria-label="Menu" title="Menu"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-menu"></use></svg></button>
     <div id="menu-drawer" class="menu-drawer" role="group" aria-label="Menu" hidden>
-      <button type="button" id="import-brave" class="button">Import from Brave</button>
-      <button type="button" id="pull-gmail" class="button">Pull Alerts</button>
-      <button type="button" id="export-json" class="button">Export JSON</button>
-      <button type="button" id="export-csv" class="button">Export CSV</button>
-      <button type="button" id="import-json" class="button">Import JSON</button>
-      <input type="file" id="import-file" accept="application/json,.json" hidden>
-      <button type="button" id="archive-toggle" class="button archive-toggle" aria-pressed="false">Archive</button>
-      <button type="button" id="theme-toggle" class="button theme-toggle" aria-pressed="false">Dark mode</button>
-      <button type="button" id="wipe-all" class="button danger">Delete all data</button>
+      <div class="menu-group" role="group" aria-label="Import">
+        <label for="import-format" class="menu-label">Import</label>
+        <select id="import-format" class="menu-select">
+          <option value="brave">Brave</option>
+          <option value="json">JSON</option>
+        </select>
+        <button type="button" id="import-run" class="button icon-button menu-action" aria-label="Import" title="Import the chosen format"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-import"></use></svg></button>
+        <input type="file" id="import-file" accept="application/json,.json" hidden>
+      </div>
+      <div class="menu-group" role="group" aria-label="Export">
+        <label for="export-format" class="menu-label">Export</label>
+        <select id="export-format" class="menu-select" title="Export the current view as JSON, CSV or a printable PDF table">
+          <option value="json">JSON</option>
+          <option value="csv">CSV</option>
+          <option value="pdf">PDF Table</option>
+        </select>
+        <button type="button" id="export-run" class="button icon-button menu-action" aria-label="Export" title="Export the chosen format"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-export"></use></svg></button>
+      </div>
+      <div class="menu-group menu-toggles" role="group" aria-label="Actions">
+        <button type="button" id="pull-gmail" class="button icon-button menu-action" aria-label="Pull Alerts" title="Pull Alerts"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-alerts"></use></svg></button>
+        <button type="button" id="archive-toggle" class="button icon-button menu-action archive-toggle" aria-pressed="false" aria-label="Archive" title="Archive"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-archive"></use></svg></button>
+        <button type="button" id="theme-toggle" class="button icon-button menu-action theme-toggle" aria-pressed="false" aria-label="Dark mode" title="Dark mode"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-theme"></use></svg></button>
+        <button type="button" id="wipe-all" class="button icon-button menu-action danger" aria-label="Delete all data" title="Delete all data"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-trash"></use></svg></button>
+      </div>
     </div>
   </header>
   <div id="banner" class="banner" role="status" hidden></div>
+  <div class="toolbar">
+    <div class="toolbar-row">
+      <button type="button" id="add-job" class="button icon-button primary add-button" aria-label="Add job" title="Add job"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-add"></use></svg></button>
+      <div class="view-bar" role="group" aria-label="View">
+        <button type="button" id="view-cards" class="button icon-button view-button" aria-pressed="true" aria-label="Cards" title="Cards view"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-cards"></use></svg><span class="sr-only">Cards</span></button>
+        <button type="button" id="view-table" class="button icon-button view-button" aria-pressed="false" aria-label="Table" title="Table view"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-table"></use></svg><span class="sr-only">Table</span></button>
+      </div>
+      <div id="columns-menu" class="columns-menu">
+        <button type="button" id="columns-toggle" class="button icon-button columns-toggle" aria-expanded="false" aria-controls="column-toggles" aria-label="Columns" title="Columns" hidden><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-columns"></use></svg><span class="sr-only">Columns</span></button>
+        <div id="column-toggles" class="column-toggles" role="group" aria-label="Columns" hidden></div>
+      </div>
+      <button type="button" id="search-toggle" class="button icon-button search-toggle" aria-expanded="false" aria-controls="search" aria-label="Search jobs" title="Search jobs"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-search"></use></svg></button>
+      <button type="button" id="reparse-view" class="button icon-button reparse-view" aria-label="Re-parse the roles on screen" title="Re-parse the roles on screen"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-reparse"></use></svg></button>
+      <div id="search-box" class="search-box" hidden>
+        <input type="search" id="search" class="search" placeholder="Search jobs…" aria-label="Search jobs" autocomplete="off">
+      </div>
+      <span id="archive-badge" class="badge archive-badge" hidden>Archive</span>
+      <button type="button" id="archive-exit" class="button archive-exit" hidden>Back to active</button>
+    </div>
+    <div class="filters" role="group" aria-label="Filters">
+      <label for="stage-filter" class="filter-label">Stage</label>
+      <select id="stage-filter"></select>
+      <label for="board-filter" class="filter-label">Board</label>
+      <select id="board-filter"></select>
+      <label for="location-filter" class="filter-label">Location</label>
+      <select id="location-filter"></select>
+      <label for="city-filter" class="filter-label">City</label>
+      <select id="city-filter" class="city-filter"></select>
+      <label for="salary-range" class="filter-label">Salary</label>
+      <select id="salary-range"></select>
+      <label for="optcpt-filter" class="filter-label">OPT/CPT</label>
+      <select id="optcpt-filter">
+        <option value="">All</option>
+        <option value="yes">Accepts OPT/CPT</option>
+        <option value="no">No OPT/CPT</option>
+        <option value="unknown">Unknown</option>
+      </select>
+      <label for="sort-select" class="filter-label">Sort</label>
+      <select id="sort-select"></select>
+      <button type="button" id="more-filters" class="button icon-button filter-more" aria-expanded="false" aria-controls="more-filters-panel" aria-label="More filters" title="More filters"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-filters"></use></svg><span class="sr-only">More filters</span></button>
+    </div>
+    <div class="filters filters-more" id="more-filters-panel" role="group" aria-label="More filters" hidden>
+      <label for="source-filter" class="filter-label">Source</label>
+      <select id="source-filter">
+        <option value="">All</option>
+        <option value="email_alert">Email alerts</option>
+        <option value="brave_bookmarks">Brave bookmarks</option>
+        <option value="manual">Manual</option>
+      </select>
+      <label for="posted-within" class="filter-label">Posted within</label>
+      <select id="posted-within">
+        <option value="">All</option>
+        <option value="1">24h (≤1d)</option>
+        <option value="3">3 days</option>
+        <option value="7">7 days</option>
+        <option value="14">14 days</option>
+        <option value="30">30 days</option>
+      </select>
+      <label for="deadline-filter" class="filter-label">Deadline</label>
+      <select id="deadline-filter">
+        <option value="">All</option>
+        <option value="upcoming">Upcoming only</option>
+        <option value="due7">Due in ≤7d</option>
+        <option value="has">Has deadline</option>
+      </select>
+      <label for="sponsorship-filter" class="filter-label">Sponsors</label>
+      <select id="sponsorship-filter">
+        <option value="">All</option>
+        <option value="confirmed,likely">Confirmed / likely</option>
+        <option value="unknown">Unknown</option>
+        <option value="unlikely">Unlikely</option>
+      </select>
+      <label for="has-salary" class="filter-check"><input type="checkbox" id="has-salary"> Has salary</label>
+      <label for="contract-only" class="filter-check"><input type="checkbox" id="contract-only"> 1-Yr Contract</label>
+    </div>
+  </div>
   <main class="layout" id="layout" data-view="cards">
     <section class="list-pane" aria-label="Jobs">
-      <section class="boards" id="boards-panel" aria-label="Boards" hidden>
-        <h2 class="boards-title">Boards</h2>
-        <ul id="boards-list" class="boards-list" role="list"></ul>
-      </section>
-      <div class="view-bar" role="group" aria-label="View">
-        <button type="button" id="view-cards" class="button view-button" aria-pressed="true">Cards</button>
-        <button type="button" id="view-table" class="button view-button" aria-pressed="false">Table</button>
-        <div id="columns-menu" class="columns-menu">
-          <button type="button" id="columns-toggle" class="button columns-toggle" aria-expanded="false" aria-controls="column-toggles" hidden>Columns</button>
-          <div id="column-toggles" class="column-toggles" role="group" aria-label="Columns" hidden></div>
-        </div>
-        <span id="archive-badge" class="badge archive-badge" hidden>Archive</span>
-        <button type="button" id="archive-exit" class="button archive-exit" hidden>Back to active</button>
-      </div>
-      <div class="filters" role="group" aria-label="Filters">
-        <input type="search" id="search" class="search" placeholder="Search jobs…" aria-label="Search jobs" autocomplete="off">
-        <label for="stage-filter" class="filter-label">Stage</label>
-        <select id="stage-filter"></select>
-        <label for="board-filter" class="filter-label">Board</label>
-        <select id="board-filter"></select>
-        <label for="location-filter" class="filter-label">Location</label>
-        <input type="text" id="location-filter" class="location-filter" list="us-locations" placeholder="City, ST or Remote" autocomplete="off">
-        <datalist id="us-locations"></datalist>
-        <label for="salary-range" class="filter-label">Salary</label>
-        <select id="salary-range"></select>
-        <label for="optcpt-filter" class="filter-label">OPT/CPT</label>
-        <select id="optcpt-filter">
-          <option value="">All</option>
-          <option value="yes">Accepts OPT/CPT</option>
-          <option value="no">No OPT/CPT</option>
-          <option value="unknown">Unknown</option>
-        </select>
-        <label for="sort-select" class="filter-label">Sort</label>
-        <select id="sort-select"></select>
-        <button type="button" id="more-filters" class="button filter-more" aria-expanded="false" aria-controls="more-filters-panel">More filters</button>
-      </div>
-      <div class="filters filters-more" id="more-filters-panel" role="group" aria-label="More filters" hidden>
-        <label for="source-filter" class="filter-label">Source</label>
-        <select id="source-filter">
-          <option value="">All</option>
-          <option value="email_alert">Email alerts</option>
-          <option value="brave_bookmarks">Brave bookmarks</option>
-          <option value="manual">Manual</option>
-        </select>
-        <label for="posted-within" class="filter-label">Posted within</label>
-        <select id="posted-within">
-          <option value="">All</option>
-          <option value="1">24h (≤1d)</option>
-          <option value="3">3 days</option>
-          <option value="7">7 days</option>
-          <option value="14">14 days</option>
-          <option value="30">30 days</option>
-        </select>
-        <label for="deadline-filter" class="filter-label">Deadline</label>
-        <select id="deadline-filter">
-          <option value="">All</option>
-          <option value="upcoming">Upcoming only</option>
-          <option value="due7">Due in ≤7d</option>
-          <option value="has">Has deadline</option>
-        </select>
-        <label for="sponsorship-filter" class="filter-label">Sponsors</label>
-        <select id="sponsorship-filter">
-          <option value="">All</option>
-          <option value="confirmed,likely">Confirmed / likely</option>
-          <option value="unknown">Unknown</option>
-          <option value="unlikely">Unlikely</option>
-        </select>
-        <label for="has-salary" class="filter-check"><input type="checkbox" id="has-salary"> Has salary</label>
-        <label for="contract-only" class="filter-check"><input type="checkbox" id="contract-only"> 1-Yr Contract</label>
-      </div>
       <p id="list-loading" class="loading" hidden>Loading…</p>
       <ul id="jobs-list" class="jobs" role="list"></ul>
       <div id="list-empty" class="empty" hidden></div>
@@ -128,7 +164,7 @@
   </main>
   <dialog id="alerts-dialog" class="alerts-dialog" aria-labelledby="alerts-title">
     <h2 id="alerts-title" class="alerts-title">Import job alerts manually</h2>
-    <p class="alerts-hint"><strong>Pull Alerts</strong> in the header fetches job alerts automatically. Use this dialog when you would rather paste the text of a job-alert email, choose downloaded .eml files or load an apptracker-alerts.json feed. Links that are already tracked or were seen before are skipped, and nothing is sent anywhere.</p>
+    <p class="alerts-hint"><strong>Pull Alerts</strong> in the menu fetches job alerts automatically. Use this dialog when you would rather paste the text of a job-alert email, choose downloaded .eml files or load an apptracker-alerts.json feed. Links that are already tracked or were seen before are skipped, and nothing is sent anywhere.</p>
     <label for="alerts-text" class="filter-label">Alert text</label>
     <textarea id="alerts-text" class="alerts-text" rows="8" spellcheck="false" placeholder="Paste a LinkedIn, ZipRecruiter, MigrateMate or RealAnalystJobs alert here…"></textarea>
     <label for="alerts-file" class="filter-label">Or .eml files / alerts feed (.json)</label>

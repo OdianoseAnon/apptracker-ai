@@ -2,7 +2,7 @@
 
 > **Superseded transport (Phase 3):** after the browser-storage pivot the zero-credential paste / `.eml`
 > importer and the opt-in, read-only Gmail IMAP endpoint shipped in
-> `docs/epic/userstory 13-gmail-alert-ingest.md`. The SQLite migration, repository and `data/alert-inbox`
+> `docs/epic/userstory13GmailAlertIngest.md`. The SQLite migration, repository and `data/alert-inbox`
 > parts below no longer apply; the privacy stance (no page scraping, paste first) still does.
 
 ## Use Case
@@ -25,7 +25,7 @@ zero-credential form of the feature on purpose:
 
 - **No IMAP, no POP3, no Gmail API, no OAuth flow, no app password, no mail library.** Node 24 has no IMAP
   client built in, and the only way to add one is a dependency plus a stored credential — both are refused by
-  this project's rules (`docs/04` §6 §7, `EPIC-PHASE-2.md` P8).
+  this project's rules (`docs/04` §6 §7, `epicPhase2.md` P8).
 - **No secret is read, written, stored, logged, rendered or asked for.** No `.env` file is read; `config.js`
   keeps reading exactly its five `JOBTRACKER_*` variables; the inbox path is derived from `config.dbPath`, so not
   even a new variable is added. Nothing in `docs/`, `public/`, `data/` or SQLite ever holds a password, token or
@@ -256,4 +256,4 @@ owns completely.
 ## Gate Impact
 Step 6 lands (`SCHEMA_VERSION` 6, `tests/persistence.test.js` names 6), one new test file
 (`alertIngest.test.js`), the suite is **24** files, and `PRAGMA user_version` is 6 — the final Phase 2 state
-recorded in `EPIC-PHASE-2.md`.
+recorded in `epicPhase2.md`.

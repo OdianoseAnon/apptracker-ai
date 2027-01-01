@@ -11,7 +11,7 @@ As a job seeker comparing saved roles in Job Tracker, I want to sort my jobs by 
 - `node --test`
 
 ## What Already Exists (do not rebuild it)
-- Schema **version 2** (shipped: `docs/epic/userstory 5.md`): `jobs` has 15 columns —
+- Schema **version 2** (shipped: `docs/epic/userstory5.md`): `jobs` has 15 columns —
   `id, title, company, url, stage, location, salary, notes, source, bookmarked_at, applied_on, next_action_on, created_at, updated_at, source_board`.
 - `GET /api/jobs` already accepts `stage`, `q`, `sort`, `board`; `GET /api/boards` already returns `{ boards: [{ board, count }] }`; `/api/meta.sorts` is generated from the `SORTS` array in `src/repositories/jobsRepository.js`.
 - `SORTS` today: `updated_desc` (`Updated`), `created_desc` (`Newest`), `next_action_asc` (`Next action`), `title_asc` (`Title`); `SORT_SQL` is the whitelist map from sort id to `ORDER BY` text, and an unknown id raises `400 VALIDATION_ERROR` with `field: 'sort'`.

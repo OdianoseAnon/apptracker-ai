@@ -12,6 +12,7 @@
  * import one definition.
  */
 
+import { ACADEMIC_COLUMNS, academicValuesOf } from './academicFields.js';
 import { normalizeBoardLabel } from './boards.js';
 import { isValidDateOnly } from './dates.js';
 import { annualSalaryOf } from './salary.js';
@@ -98,7 +99,11 @@ export const COLUMN_FILTER_COLUMNS = Object.freeze({
   sponsors: 'text',
   stage: 'text',
   responsibilities: 'text',
+  ...Object.fromEntries(ACADEMIC_COLUMNS.map((column) => [column.id, 'text'])),
 });
+
+/** The column ids whose cell is one of the academic fields of a record. */
+const ACADEMIC_COLUMN_IDS = new Set(ACADEMIC_COLUMNS.map((column) => column.id));
 
 /** What a value of each kind has to look like, for the message a bad entry earns. */
 const VALUE_TERMS = Object.freeze({
@@ -205,6 +210,7 @@ export function columnFilterValueOf(job, columnId) {
   if (columnId === 'responsibilities') {
     return typeof row.responsibilities === 'string' ? row.responsibilities : '';
   }
+  if (ACADEMIC_COLUMN_IDS.has(columnId)) return academicValuesOf(row)[columnId];
   return null;
 }
 

@@ -3,7 +3,7 @@
 > **Status: superseded - do not implement as written.** The SQLite layer this pack builds on
 > (`src/db/`, `src/repositories/`, `/api/jobs`, schema versions 3-6) was removed in the browser-storage pivot:
 > all job data now lives in `localStorage` (`public/storage.js`), the server is stateless, and the API is
-> `GET /api/health` + `GET /api/imports/brave` only. See `docs/PIVOT-BROWSER-STORAGE.md` and `README.md`.
+> `GET /api/health` + `GET /api/imports/brave` only. See `docs/pivotBrowserStorage.md` and `README.md`.
 > The five stories below are kept as a record of the intent; anything that touches the database, the job
 > routes or `node:sqlite` no longer applies.
 
@@ -15,15 +15,15 @@ zero npm dependencies, Node 24+ built-ins only, SQLite via `node:sqlite`, a loop
 step, a strictly read-only Brave bookmark import, and no AI call of any kind.
 
 ## Preconditions
-- The v2 pack (`docs/epic/EPIC.md`, `docs/epic/PROMPT-v2.md`) has landed: `PRAGMA user_version` is 3,
+- The v2 pack (`docs/epic/epicOverview.md`, `docs/epic/promptV2.md`) has landed: `PRAGMA user_version` is 3,
   `user_profile` exists, and `jobs` carries the eleven User Story 3 columns (`work_mode`, `employment_type`,
   `seniority`, `min_years_exp`, `applicants_label`, `company_industry`, `company_stage`, `posted_at`,
   `sponsorship_status`, `is_favorite`, `is_hidden`).
-- User Story 6 (`docs/epic/userstory 6.md`) has landed: `src/domain/salary.js` (`annualSalaryOf`), the `SORTS`
+- User Story 6 (`docs/epic/userstory6.md`) has landed: `src/domain/salary.js` (`annualSalaryOf`), the `SORTS`
   array with its `requires` capability gate, `sortsFor(db)`, `jobColumnSet(db)` and the metadata filters exist.
-- User Story 7 (`docs/epic/userstory 7.md`) has landed: `PRAGMA user_version` is 4 (`004_manual-boards.sql`),
+- User Story 7 (`docs/epic/userstory7.md`) has landed: `PRAGMA user_version` is 4 (`004_manual-boards.sql`),
   `source_board_url` and `source_board_manual` exist, `/api/meta.boardPresets` exists.
-- `npm test` is green. The suite is **19** files: the 15 of `PROMPT-v2.md` G1, plus `salary.test.js`,
+- `npm test` is green. The suite is **19** files: the 15 of `promptV2.md` G1, plus `salary.test.js`,
   `jobsSort.test.js` and `jobsFilters.test.js` (User Story 6), plus `migrationManualBoards.test.js`
   (User Story 7).
 
@@ -33,11 +33,11 @@ already exist, and none of them re-creates what an earlier story shipped.
 ## Stories
 | # | File | What it adds | Schema |
 | --- | --- | --- | --- |
-| US-11 | `userstory 11.md` | business-casual light palette (crisp white + slate/slate-blue); dark mode untouched | none |
-| US-12 | `userstory 12.md` | OPT/CPT, sponsor evidence, responsibilities, contract and early-career columns; `contract_priority` sort; the Phase 2 filters | `005_phase2-job-metadata.sql`, version 5 |
-| US-8 | `userstory 8.md` | `Cards` / `Table` view toggle, sticky-header table, `Export CSV` (`GET /api/jobs/export.csv`) | none |
-| US-9 | `userstory 9.md` | opt-in `POST /api/jobs/:id/scrape` (dry run) + pure `src/domain/jobParser.js` | none |
-| US-10 | `userstory 10.md` | credential-free alert ingestion: `.eml` inbox folder + pasted digest | `006_alert-ingest.sql`, version 6 |
+| US-11 | `userstory11.md` | business-casual light palette (crisp white + slate/slate-blue); dark mode untouched | none |
+| US-12 | `userstory12.md` | OPT/CPT, sponsor evidence, responsibilities, contract and early-career columns; `contract_priority` sort; the Phase 2 filters | `005_phase2-job-metadata.sql`, version 5 |
+| US-8 | `userstory8.md` | `Cards` / `Table` view toggle, sticky-header table, `Export CSV` (`GET /api/jobs/export.csv`) | none |
+| US-9 | `userstory9.md` | opt-in `POST /api/jobs/:id/scrape` (dry run) + pure `src/domain/jobParser.js` | none |
+| US-10 | `userstory10.md` | credential-free alert ingestion: `.eml` inbox folder + pasted digest | `006_alert-ingest.sql`, version 6 |
 
 ## Execution order and why
 1. **US-11** first: it is `public/styles.css` plus the light-palette assertions in `tests/theme.test.js`, and it
@@ -89,7 +89,7 @@ wins.
 | P6 | **`earlyCareer=1` matches `early_career = 1 OR seniority IN ('intern','new_grad')`** so a row whose seniority the user typed as `New Grad` counts as early career without the parser touching it; `earlyCareer=0` is the strict complement (`COALESCE(early_career, 0) = 0 AND seniority NOT IN ('intern','new_grad')`). |
 | P7 | **`source` is not widened.** `jobs.source` carries `CHECK (source IN ('manual','brave_bookmarks'))` from v1 and SQLite cannot widen a `CHECK` without rebuilding the table, which `docs/04` §4 (B-7) and the gates forbid here. Alert-ingested rows store `source = 'manual'` and mark themselves with the new `ingest_origin` column (`''` or `'email_alert'`, JSON `ingestOrigin`). |
 | P8 | **No IMAP, no credentials, ever.** Alert ingestion is the `.eml` inbox folder `data/alert-inbox/` (already ignored by `.gitignore`'s `data/`) plus a paste endpoint. No password, token or app password is stored, read, logged, committed or pasted into a prompt; no new environment variable is read — the inbox path is derived from `config.dbPath`. |
-| P9 | **One module may call `fetch`**: `src/enrich/jobPageFetcher.js`, and only from `POST /api/jobs/:id/scrape`. The `PROMPT-v2.md` G3 line `fetch\(|http\.request|https\.request` is narrowed to "no hit outside that one file", not deleted. |
+| P9 | **One module may call `fetch`**: `src/enrich/jobPageFetcher.js`, and only from `POST /api/jobs/:id/scrape`. The `promptV2.md` G3 line `fetch\(|http\.request|https\.request` is narrowed to "no hit outside that one file", not deleted. |
 | P10 | **The scrape route is a dry run.** `POST /api/jobs/:id/scrape` returns the parsed preview and writes nothing; the user confirms by sending the fields it returned through `PATCH /api/jobs/:id`. A scrape and a confirm never touch `source_board`, `source_board_url` or `source_board_manual`. |
 | P11 | **`GET /api/jobs/export.csv` is registered before `GET /api/jobs/:id`** in `src/http/routes/jobs.js`: the router matches in registration order and both patterns have three segments, so the static segment only wins while it comes first. |
 | P12 | **One column list drives the table and the CSV**: `TABLE_COLUMNS` in `src/domain/jobTable.js`, exposed as `/api/meta.tableColumns`. The front end builds `<thead>` from `state.meta.tableColumns`; it never hard-codes a header label. |
@@ -103,7 +103,7 @@ wins.
   repository, `data/`, SQLite, a docs file, a prompt or a log line. Nothing in the app reads a `.env` file;
   `config.js` keeps reading only its five `JOBTRACKER_*` variables.
 - **Outbound traffic is opt-in, single-page and guarded.** Only US-9 leaves the machine, only when the user
-  clicks `Parse URL` on one job, and only after the URL passes the SSRF guard of `userstory 9.md`.
+  clicks `Parse URL` on one job, and only after the URL passes the SSRF guard of `userstory9.md`.
 - **Untrusted text stays text.** HTML from a job page or an alert email is stripped to plain text in the parser;
   it is never injected as markup.
 - **Read-only stays read-only.** `src/import/braveBookmarks.js` is not edited by any Phase 2 story, and the new
@@ -115,7 +115,7 @@ wins.
   this".
 
 ## What Phase 2 supersedes in the earlier gates
-`PROMPT-v2.md` G1, G3 and G5 and `PROMPT-us7.md` H1 describe the pass that was current when they were written.
+`promptV2.md` G1, G3 and G5 and `promptUs7.md` H1 describe the pass that was current when they were written.
 Once Phase 2 has landed:
 - **Test inventory** is **24** files: the 19 above plus `csv.test.js`, `jobParser.test.js`, `scrapeRoute.test.js`,
   `alertIngest.test.js` and `migrationPhase2.test.js`.
@@ -124,8 +124,8 @@ Once Phase 2 has landed:
 - **The G3 `fetch\(` line** no longer comes back empty: `src/enrich/jobPageFetcher.js` matches it and nothing
   else in `src/` does.
 - **`PRAGMA user_version`** is 6, and `tests/persistence.test.js` names 6.
-- No earlier document is edited for this: `docs/01`–`docs/05`, `EPIC.md`, `PROMPT-v2.md`, `PROMPT-us7.md` and
-  `userstory 1.md`–`userstory 7.md` stay as they are.
+- No earlier document is edited for this: `docs/01`–`docs/05`, `epicOverview.md`, `promptV2.md`, `promptUs7.md` and
+  `userstory1.md`–`userstory7.md` stay as they are.
 
 ## Non-Goals
 - No IMAP, POP3 or Gmail API client, no OAuth flow, no app password, no mail library.

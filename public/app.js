@@ -46,6 +46,8 @@ import { parseAlertText } from './src/domain/alertParser.js';
 import { parseEmailMessage } from './src/domain/emailMessage.js';
 import { daysSince, daysUntil } from './src/domain/dates.js';
 import { STAGE_LABELS } from './src/domain/stages.js';
+import { ACADEMIC_COLUMNS, academicValuesOf, hasAcademicFields } from './src/domain/academicFields.js';
+import { buildPdfReport } from './src/domain/pdfReport.js';
 import {
   COLUMN_FILTER_OPERATOR_LABELS,
   columnFilterKindOf,
@@ -55,18 +57,37 @@ import {
   contractText,
   normalizeColumnFilters,
 } from './src/domain/columnFilters.js';
-import { US_CITY_STATES } from './src/domain/usLocations.js';
+import { SALARY_FILTER_OPTIONS, salaryBucketOfText } from './src/domain/salary.js';
+import {
+  US_LOCATION_CELL_OPTIONS,
+  US_LOCATION_FILTER_OPTIONS,
+  locationChoiceOf,
+  locationValueOf,
+  usCitiesOf,
+} from './src/domain/usLocations.js';
+import { recordBoardLabel, shortBoardLabel } from './src/domain/boardLabels.js';
+
+/** Wording for the parse status a posting fetch records, for the inspector and tooltips. */
+const PARSE_STATUS_LABELS = Object.freeze({
+  ok: 'Text read',
+  unmatched: 'No field matched',
+  'no-text-pdf': 'PDF has no text',
+  'fetch-failed': 'Fetch failed',
+  'js-shell': 'JavaScript-only page',
+});
 
 const state = {
   meta: {
     stages: STAGES,
     sorts: SORTS,
     salaryRanges: SALARY_RANGES,
+    salaryOptions: SALARY_FILTER_OPTIONS,
     boardPresets: PRESET_BOARDS.map(({ key, label }) => ({ key, label })),
     tableColumns: TABLE_COLUMNS,
   },
   data: emptyData(),
   jobs: [],
+  /** The per-board counts of the list on screen, keyed to the Board filter. */
   boards: [],
   theme: 'light',
   view: 'cards',
@@ -79,6 +100,8 @@ const state = {
   moreFiltersOpen: false,
   /** The ☰ Menu drawer: every secondary action lives behind it. */
   menuOpen: false,
+  /** The search field is collapsed behind its icon until it is asked for. */
+  searchOpen: false,
   /** True while the Archive view (Rejected jobs) is on screen instead of the active list. */
   archiveView: false,
   colWidths: {},
@@ -86,12 +109,23 @@ const state = {
   inspectorOpen: false,
   selectedId: null,
   mode: 'none',
+  /**
+   * The inspector's two disclosure blocks, keyed by `DISCLOSURE_KEYS`: both
+   * start closed, so a record opens on its summary and never on a wall of dashes.
+   */
+  disclosures: {},
+  /** The job whose disclosure state `state.disclosures` holds, so a repaint keeps it. */
+  disclosureJob: null,
   filters: {
     stage: '',
     q: '',
     sort: 'updated_desc',
     board: '',
     location: '',
+    /** The Location filter's state choice ("", "Remote", "Unknown" or a state code). */
+    locationState: '',
+    /** The city chosen under that state ("City, ST"), or "" for the whole state. */
+    locationCity: '',
     salaryRange: '',
     sponsorship: '',
     optCpt: '',
@@ -108,7 +142,7 @@ const state = {
   draft: null,
   status: null,
   titleError: false,
-  busy: { import: false, save: false, delete: false, stage: false, alerts: false, feed: false },
+  busy: { import: false, save: false, delete: false, stage: false, alerts: false, feed: false, reparse: false },
   /** Last known state of the optional Gmail pull: 'unknown' | 'ready' | 'not-configured' | 'auth-required'. */
   gmailStatus: 'unknown',
   /** Last known state of the Apps Script alerts feed: 'unknown' | 'ready' | 'not-configured' | 'failed'. */
@@ -134,6 +168,7 @@ const HIDDEN_COLUMNS_KEY = 'appTracker.hiddenColumns';
  */
 const DEFAULT_HIDDEN_COLUMNS = Object.freeze([
   'posted', 'deadline', 'minYearsExp', 'isContract', 'responsibilities',
+  'pis', 'department', 'university', 'expectedStartDate', 'duration', 'extensionRange',
 ]);
 
 /** JSON object of `columnId -> px` widths dragged on the table headers. */
@@ -145,21 +180,31 @@ const COLUMN_FILTERS_KEY = 'appTracker.columnFilters';
 /** Fraction of the workspace the card list keeps in Cards mode (0.2-0.8). */
 const SPLIT_KEY = 'appTracker.splitRatio';
 
-/** Header widths in px used until the user drags a column edge. */
+/**
+ * Header widths in px used until the user drags a column edge. They are set so the
+ * eight columns a fresh browser shows (title, board, jobUrl, salary, location,
+ * optCpt, sponsors, stage) fit a 1280px window without the sheet scrolling sideways.
+ */
 const COLUMN_WIDTHS = Object.freeze({
-  title: 320,
-  board: 150,
-  jobUrl: 70,
-  posted: 100,
-  deadline: 150,
-  salary: 120,
-  location: 120,
-  minYearsExp: 60,
-  isContract: 95,
-  optCpt: 100,
-  sponsors: 110,
-  stage: 105,
-  responsibilities: 210,
+  title: 292,
+  board: 124,
+  jobUrl: 56,
+  posted: 92,
+  deadline: 124,
+  salary: 106,
+  location: 112,
+  minYearsExp: 64,
+  isContract: 88,
+  optCpt: 88,
+  sponsors: 96,
+  stage: 100,
+  responsibilities: 190,
+  pis: 150,
+  department: 140,
+  university: 140,
+  expectedStartDate: 100,
+  duration: 84,
+  extensionRange: 130,
 });
 
 /** Width a column falls back to when COLUMN_WIDTHS has no entry for it. */
@@ -204,6 +249,9 @@ const FEED_STALE_HOURS = 12;
  */
 const JOB_PAGE_BATCH = 12;
 
+/** Most links one Re-parse view click reads, so a long list stays a few batches. */
+const MAX_REPARSE_URLS = 48;
+
 
 function cacheDom() {
   dom.layout = document.getElementById('layout');
@@ -214,7 +262,8 @@ function cacheDom() {
   dom.archiveToggle = document.getElementById('archive-toggle');
   dom.archiveBadge = document.getElementById('archive-badge');
   dom.archiveExit = document.getElementById('archive-exit');
-  dom.importButton = document.getElementById('import-brave');
+  dom.importFormat = document.getElementById('import-format');
+  dom.importRun = document.getElementById('import-run');
   dom.pullAlertsButton = document.getElementById('pull-gmail');
   dom.alertsDialog = document.getElementById('alerts-dialog');
   dom.alertsText = document.getElementById('alerts-text');
@@ -223,14 +272,16 @@ function cacheDom() {
   dom.alertsGmail = document.getElementById('alerts-gmail');
   dom.alertsCancel = document.getElementById('alerts-cancel');
   dom.alertsResetSeen = document.getElementById('alerts-reset-seen');
-  dom.exportJsonButton = document.getElementById('export-json');
-  dom.exportCsvButton = document.getElementById('export-csv');
-  dom.importJsonButton = document.getElementById('import-json');
+  dom.exportFormat = document.getElementById('export-format');
+  dom.exportRun = document.getElementById('export-run');
   dom.importFile = document.getElementById('import-file');
   dom.wipeButton = document.getElementById('wipe-all');
   dom.lastImport = document.getElementById('last-import');
   dom.themeToggle = document.getElementById('theme-toggle');
   dom.banner = document.getElementById('banner');
+  dom.searchToggle = document.getElementById('search-toggle');
+  dom.reparseView = document.getElementById('reparse-view');
+  dom.searchBox = document.getElementById('search-box');
   dom.search = document.getElementById('search');
   dom.stageFilter = document.getElementById('stage-filter');
   dom.boardFilter = document.getElementById('board-filter');
@@ -248,12 +299,10 @@ function cacheDom() {
   dom.columnsMenu = document.getElementById('columns-menu');
   dom.columnsToggle = document.getElementById('columns-toggle');
   dom.locationFilter = document.getElementById('location-filter');
-  dom.locationList = document.getElementById('us-locations');
+  dom.cityFilter = document.getElementById('city-filter');
   dom.salaryRange = document.getElementById('salary-range');
   dom.moreFiltersButton = document.getElementById('more-filters');
   dom.moreFiltersPanel = document.getElementById('more-filters-panel');
-  dom.boardsPanel = document.getElementById('boards-panel');
-  dom.boardsList = document.getElementById('boards-list');
   dom.listLoading = document.getElementById('list-loading');
   dom.jobsList = document.getElementById('jobs-list');
   dom.listEmpty = document.getElementById('list-empty');
@@ -517,10 +566,11 @@ function reportError(error, source = null) {
 
 function renderHeader() {
   renderMenu();
-  dom.importButton.disabled = state.busy.import;
-  dom.importButton.textContent = state.busy.import ? 'Importing…' : 'Import from Brave';
+  dom.importRun.disabled = state.busy.import;
+  dom.importRun.title = state.busy.import ? 'Importing…' : 'Import the chosen format';
+  dom.exportRun.disabled = state.busy.import;
+  renderReparse();
   dom.pullAlertsButton.disabled = state.busy.alerts || state.busy.feed;
-  dom.pullAlertsButton.textContent = state.busy.alerts || state.busy.feed ? 'Pulling…' : 'Pull Alerts';
   const alertTitle = state.feedStatus === 'ready'
     ? 'Fetch the Apps Script alerts feed and add unseen jobs'
     : (state.gmailStatus === 'ready'
@@ -529,7 +579,10 @@ function renderHeader() {
   dom.pullAlertsButton.title = state.feedExportedAt === ''
     ? alertTitle
     : `${alertTitle} · feed exported ${hhmm(state.feedExportedAt)}`;
+  dom.pullAlertsButton.setAttribute('aria-label', state.busy.alerts || state.busy.feed ? 'Pulling alerts' : 'Pull Alerts');
   dom.themeToggle.setAttribute('aria-pressed', state.theme === 'dark' ? 'true' : 'false');
+  dom.themeToggle.setAttribute('aria-label', state.theme === 'dark' ? 'Light mode' : 'Dark mode');
+  dom.themeToggle.title = state.theme === 'dark' ? 'Light mode' : 'Dark mode';
 
   const line = dom.lastImport;
   if (state.lastImport === null) {
@@ -557,6 +610,40 @@ function stageFilterOptions() {
     : state.meta.stages.filter((stage) => stage.id !== 'rejected');
 }
 
+/**
+ * The boards the Board dropdown shows, one entry per clean source name: raw
+ * bookmark titles that shorten to the same name ("Search Jobs | U-M Careers" and
+ * "U-M Careers") are one entry with their counts added up, so the option label
+ * carries the count the separate Boards strip used to print.
+ * @returns {{ label: string, board: string, count: number }[]} A to Z by label
+ */
+function boardGroups() {
+  /** @type {Map<string, { label: string, board: string, count: number }>} */
+  const groups = new Map();
+  for (const item of state.boards) {
+    const label = shortBoardLabel(item.board);
+    if (label === '') continue;
+    const key = label.toLowerCase();
+    const entry = groups.get(key);
+    if (entry === undefined) groups.set(key, { label, board: item.board, count: item.count });
+    else entry.count += item.count;
+  }
+  return [...groups.values()].sort((a, b) => (a.label.toLowerCase() < b.label.toLowerCase()
+    ? -1
+    : (a.label.toLowerCase() > b.label.toLowerCase() ? 1 : 0)));
+}
+
+/**
+ * The value the Location filter hands `listJobs`: the chosen city ("City, ST")
+ * when the city dropdown narrowed a state, else the state / Remote / Unknown
+ * choice itself.
+ * @returns {string}
+ */
+function locationFilterValue() {
+  if (state.filters.locationCity !== '') return state.filters.locationCity;
+  return state.filters.locationState;
+}
+
 function renderFilters() {
   dom.stageFilter.textContent = '';
   dom.stageFilter.appendChild(el('option', { text: 'All', attrs: { value: '' } }));
@@ -567,10 +654,10 @@ function renderFilters() {
 
   dom.boardFilter.textContent = '';
   dom.boardFilter.appendChild(el('option', { text: 'All', attrs: { value: '' } }));
-  for (const item of state.boards) {
-    dom.boardFilter.appendChild(el('option', { text: item.board, attrs: { value: item.board } }));
+  for (const item of boardGroups()) {
+    dom.boardFilter.appendChild(el('option', { text: `${item.label} (${item.count})`, attrs: { value: item.label } }));
   }
-  dom.boardFilter.value = state.filters.board;
+  dom.boardFilter.value = shortBoardLabel(state.filters.board);
 
   dom.sortSelect.textContent = '';
   for (const sort of state.meta.sorts) {
@@ -578,16 +665,25 @@ function renderFilters() {
   }
   dom.sortSelect.value = state.filters.sort;
 
-  dom.locationList.textContent = '';
-  for (const place of US_CITY_STATES) {
-    dom.locationList.appendChild(el('option', { attrs: { value: place } }));
+  dom.locationFilter.textContent = '';
+  for (const option of US_LOCATION_FILTER_OPTIONS) {
+    dom.locationFilter.appendChild(el('option', { text: option.label, attrs: { value: option.value } }));
   }
-  dom.locationFilter.value = state.filters.location;
+  dom.locationFilter.value = state.filters.locationState;
+
+  dom.cityFilter.textContent = '';
+  const cities = usCitiesOf(state.filters.locationState);
+  const cityEnabled = cities.length > 0;
+  dom.cityFilter.appendChild(el('option', { text: cityEnabled ? 'All cities' : '—', attrs: { value: '' } }));
+  for (const city of cities) {
+    dom.cityFilter.appendChild(el('option', { text: city.label, attrs: { value: city.value } }));
+  }
+  dom.cityFilter.disabled = !cityEnabled;
+  dom.cityFilter.value = cityEnabled ? state.filters.locationCity : '';
 
   dom.salaryRange.textContent = '';
-  dom.salaryRange.appendChild(el('option', { text: 'Any', attrs: { value: '' } }));
-  for (const range of state.meta.salaryRanges) {
-    dom.salaryRange.appendChild(el('option', { text: range.label, attrs: { value: range.id } }));
+  for (const option of state.meta.salaryOptions) {
+    dom.salaryRange.appendChild(el('option', { text: option.label, attrs: { value: option.id } }));
   }
   dom.salaryRange.value = state.filters.salaryRange;
 
@@ -603,26 +699,71 @@ function renderFilters() {
 }
 
 /**
- * Keep the "More filters" button in step with the filters it hides: a dot marks
- * a hidden filter that is narrowing the list, and the panel follows the toggle.
+ * Keep the "More filters" button in step with the filters it hides: the button
+ * carries the accent marker while a hidden filter is narrowing the list, and the
+ * panel follows the toggle.
  */
 function renderMoreFilters() {
-  dom.moreFiltersButton.textContent = extraFiltersActive() ? 'More filters •' : 'More filters';
+  dom.moreFiltersButton.classList.toggle('is-active', extraFiltersActive());
   dom.moreFiltersButton.setAttribute('aria-expanded', state.moreFiltersOpen ? 'true' : 'false');
   dom.moreFiltersPanel.hidden = !state.moreFiltersOpen;
 }
 
 /**
- * Keep the ☰ Menu drawer and the Archive toggle in step with the state. The
- * drawer is the home of every secondary action (imports, exports, dark mode,
- * delete-all and the Archive), so the header itself keeps only Add job, the menu
- * button and the last-import line.
+ * Keep the ☰ Menu drawer, its icon toggles and the Archive toggle in step with
+ * the state. The drawer is the home of every secondary action (the import and
+ * export groups, Pull Alerts, Dark mode, Delete all data and the Archive), so the
+ * header itself keeps only the menu button and the last-import line.
  */
 function renderMenu() {
   dom.menuToggle.setAttribute('aria-expanded', state.menuOpen ? 'true' : 'false');
   dom.menuDrawer.hidden = !state.menuOpen;
   dom.archiveToggle.setAttribute('aria-pressed', state.archiveView ? 'true' : 'false');
-  dom.archiveToggle.textContent = state.archiveView ? 'Back to active' : 'Archive';
+  const archiveLabel = state.archiveView ? 'Back to active' : 'Archive';
+  dom.archiveToggle.setAttribute('aria-label', archiveLabel);
+  dom.archiveToggle.title = archiveLabel;
+}
+
+/**
+ * Keep the toolbar's Re-parse button in step with the run in flight: it is
+ * disabled and marked busy while POST /api/imports/job-pages is answering, so
+ * one click cannot ask for the same batch twice.
+ */
+function renderReparse() {
+  dom.reparseView.disabled = state.busy.reparse;
+  dom.reparseView.classList.toggle('is-busy', state.busy.reparse);
+  const label = state.busy.reparse ? 'Re-parsing the roles on screen' : 'Re-parse the roles on screen';
+  dom.reparseView.setAttribute('aria-label', label);
+  dom.reparseView.title = label;
+}
+
+/**
+ * Keep the search icon and the box it reveals in step: the box is closed by
+ * default and forced open whenever it holds a query, so an active search is
+ * never hidden behind a collapsed control.
+ */
+function renderSearch() {
+  const open = state.searchOpen === true || state.filters.q.trim() !== '';
+  dom.searchBox.hidden = !open;
+  dom.searchToggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+  dom.searchToggle.classList.toggle('is-active', open);
+}
+
+/** Open or close the search box; closing it takes the query with it. */
+function toggleSearch() {
+  const open = state.searchOpen !== true;
+  state.searchOpen = open;
+  if (!open) clearSearch();
+  renderSearch();
+  if (open) dom.search.focus();
+}
+
+/** Empty the search field and reload the list when it was filtering anything. */
+function clearSearch() {
+  dom.search.value = '';
+  if (state.filters.q === '') return;
+  state.filters.q = '';
+  loadJobs();
 }
 
 function toggleMenu() {
@@ -711,40 +852,13 @@ function toneOf(job) {
 }
 
 /**
- * Show the per-board counts read from the sibling `boards` folder. The panel is
- * hidden while no board is known, so a user without that folder sees no change.
- * The counts cover the list on screen: the active jobs, or the Archive.
+ * Recompute the per-board counts the Board filter prints in its option labels
+ * from the stored jobs, and repaint the filters. The counts cover the list on
+ * screen: the active jobs, or the Archive.
  */
-function renderBoards() {
-  dom.boardsList.textContent = '';
-  if (state.boards.length === 0) {
-    dom.boardsPanel.hidden = true;
-    return;
-  }
-  dom.boardsPanel.hidden = false;
-  for (const item of state.boards) {
-    const row = el('li', { className: 'board-row' });
-    const button = el('button', { className: 'board-item', attrs: { type: 'button' } });
-    if (item.board === state.filters.board) button.setAttribute('aria-current', 'true');
-    button.appendChild(el('span', { className: 'board-name', text: item.board }));
-    button.appendChild(el('span', { className: 'board-count', text: String(item.count) }));
-    button.addEventListener('click', () => {
-      clearErrorBanner();
-      state.filters.board = state.filters.board === item.board ? '' : item.board;
-      renderFilters();
-      renderAll();
-      loadJobs();
-    });
-    row.appendChild(button);
-    dom.boardsList.appendChild(row);
-  }
-}
-
-/** Recompute the board panel from the stored jobs and repaint the filters. */
 function loadBoards() {
   state.boards = listBoards(state.data, { archive: archiveFilter() });
   renderFilters();
-  renderBoards();
 }
 
 /**
@@ -824,11 +938,11 @@ function focusHeading() {
 
 function renderAll() {
   renderHeader();
-  renderBoards();
   renderList();
   renderDetail();
   renderBanner();
   renderMoreFilters();
+  renderSearch();
 }
 
 function wireEvents() {
@@ -843,26 +957,34 @@ function wireEvents() {
     closeMenu();
   });
   dom.addButton.addEventListener('click', startNewJob);
-  dom.importButton.addEventListener('click', runImport);
+  dom.importRun.addEventListener('click', runChosenImport);
+  dom.exportRun.addEventListener('click', runChosenExport);
   dom.pullAlertsButton.addEventListener('click', pullAlerts);
   dom.alertsSubmit.addEventListener('click', importAlertsFromDialog);
   dom.alertsGmail.addEventListener('click', pullGmailAlerts);
   dom.alertsCancel.addEventListener('click', closeAlertsDialog);
   dom.alertsResetSeen.addEventListener('click', resetSeenHistory);
-  dom.exportJsonButton.addEventListener('click', exportJson);
-  dom.exportCsvButton.addEventListener('click', exportCsv);
-  dom.importJsonButton.addEventListener('click', pickImportFile);
   dom.importFile.addEventListener('change', importFileChosen);
   dom.wipeButton.addEventListener('click', wipeAll);
   dom.themeToggle.addEventListener('click', toggleTheme);
+  dom.searchToggle.addEventListener('click', toggleSearch);
+  dom.reparseView.addEventListener('click', reparseView);
   dom.search.addEventListener('input', () => {
     clearErrorBanner();
     state.filters.q = dom.search.value;
+    renderSearch();
     if (searchTimer !== null) clearTimeout(searchTimer);
     searchTimer = setTimeout(() => {
       searchTimer = null;
       loadJobs();
     }, 250);
+  });
+  dom.search.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape') return;
+    event.preventDefault();
+    state.searchOpen = false;
+    clearSearch();
+    renderSearch();
   });
   dom.stageFilter.addEventListener('change', () => {
     clearErrorBanner();
@@ -872,7 +994,6 @@ function wireEvents() {
   dom.boardFilter.addEventListener('change', () => {
     clearErrorBanner();
     state.filters.board = dom.boardFilter.value;
-    renderBoards();
     loadJobs();
   });
   dom.sortSelect.addEventListener('change', () => {
@@ -916,22 +1037,18 @@ function wireEvents() {
     state.filters.deadline = dom.deadlineFilter.value;
     loadJobs();
   });
-  dom.locationFilter.addEventListener('input', () => {
-    clearErrorBanner();
-    state.filters.location = dom.locationFilter.value;
-    if (searchTimer !== null) clearTimeout(searchTimer);
-    searchTimer = setTimeout(() => {
-      searchTimer = null;
-      loadJobs();
-    }, 250);
-  });
   dom.locationFilter.addEventListener('change', () => {
     clearErrorBanner();
-    state.filters.location = dom.locationFilter.value;
-    if (searchTimer !== null) {
-      clearTimeout(searchTimer);
-      searchTimer = null;
-    }
+    state.filters.locationState = dom.locationFilter.value;
+    state.filters.locationCity = '';
+    state.filters.location = locationFilterValue();
+    renderFilters();
+    loadJobs();
+  });
+  dom.cityFilter.addEventListener('change', () => {
+    clearErrorBanner();
+    state.filters.locationCity = dom.cityFilter.value;
+    state.filters.location = locationFilterValue();
     loadJobs();
   });
   dom.salaryRange.addEventListener('change', () => {
@@ -1442,13 +1559,18 @@ function titleCell(job) {
   button.addEventListener('click', () => selectJob(job.id, { focusHeading: true }));
   const inspect = el('button', {
     className: 'cell-inspect',
-    text: 'Inspect',
-    attrs: { type: 'button', 'aria-label': `Inspect ${job.title}` },
+    text: '▸',
+    attrs: { type: 'button', 'aria-label': `Inspect ${job.title}`, title: 'Open the inspector' },
   });
   inspect.addEventListener('click', () => selectJob(job.id, { focusHeading: true }));
   wrapper.appendChild(button);
   wrapper.appendChild(inspect);
-  if (isNewAlert(job)) wrapper.appendChild(el('span', { className: 'badge badge-new-alert', text: 'New alert' }));
+  if (isNewAlert(job)) {
+    wrapper.appendChild(el('span', {
+      className: 'new-alert-dot',
+      attrs: { role: 'img', 'aria-label': 'New alert', title: 'Pulled from a job-alert email and not opened yet' },
+    }));
+  }
   wrapper.appendChild(rowDeleteButton(job, 'cell-delete'));
   return wrapper;
 }
@@ -1458,24 +1580,47 @@ function jobLinkCell(job) {
   if (job.url === null) return el('span', { text: '—' });
   return el('a', {
     className: 'external-link',
-    text: 'Open ↗',
-    attrs: { href: job.url, target: '_blank', rel: 'noopener noreferrer' },
+    text: '↗',
+    attrs: {
+      href: job.url,
+      target: '_blank',
+      rel: 'noopener noreferrer',
+      'aria-label': `Open the posting for ${job.title} in a new tab`,
+      title: 'Open the posting',
+    },
   });
+}
+
+/**
+ * The wording of a row's parse report for the inspector and the tooltips: the
+ * status in words and the confidence in percent, or "" when the row was never
+ * parsed.
+ * @param {any} job
+ * @returns {string}
+ */
+function parseReportText(job) {
+  const status = typeof job.parseStatus === 'string' ? job.parseStatus : '';
+  if (status === '') return '';
+  const label = PARSE_STATUS_LABELS[status] ?? status;
+  const confidence = typeof job.parseConfidence === 'number' && Number.isFinite(job.parseConfidence)
+    ? ` · ${Math.round(job.parseConfidence * 100)}%`
+    : '';
+  return `${label}${confidence}`;
 }
 
 /** @param {any} job @returns {HTMLElement} */
 function boardCell(job) {
   const presets = boardPresetsOf(state.meta).filter((preset) => preset.key !== 'other');
-  const current = boardOf(job);
+  const current = recordBoardLabel(job);
   const manualKey = boardChoiceFromJob(job, boardPresetsOf(state.meta));
   const options = [{ value: '', label: '—' }];
-  for (const preset of presets) options.push({ value: preset.key, label: preset.label });
+  for (const preset of presets) options.push({ value: preset.key, label: shortBoardLabel(preset.label) });
   let selected = '';
   if (current !== '') {
     if (job.sourceBoardManual === true && manualKey !== '' && manualKey !== 'other') {
       selected = manualKey;
     } else {
-      options.push({ value: 'current', label: current });
+      options.push({ value: 'current', label: shortBoardLabel(current) });
       selected = 'current';
     }
   }
@@ -1484,6 +1629,7 @@ function boardCell(job) {
     if (value === '' || value === 'current') applyCellPatch(job.id, { sourceBoard: '' });
     else applyCellPatch(job.id, { sourceBoard: value });
   });
+  if (current !== '' && shortBoardLabel(current) !== current) select.title = current;
   const wrapper = el('div', { className: 'cell-board' });
   wrapper.appendChild(select);
   const url = boardUrlOf(job);
@@ -1498,23 +1644,43 @@ function boardCell(job) {
 }
 
 /**
+ * The Salary cell: a dropdown of the $10,000 buckets from "$10k–$20k" up to
+ * "$190k–$200k" plus "Unknown". A stored salary text maps into the bucket its
+ * parsed amount falls in, and picking a bucket stores that bucket's label, so
+ * the cell, the filter and the sorts all read the same text. No typing.
  * @param {any} job
- * @param {'salary' | 'location'} field
- * @param {string} [listId] id of a `<datalist>` whose suggestions this input offers
  * @returns {HTMLElement}
  */
-function textCellInput(job, field, listId = '') {
-  const input = el('input', { className: 'cell-input', attrs: { type: 'text', 'aria-label': field } });
-  if (listId !== '') {
-    input.setAttribute('list', listId);
-    input.setAttribute('autocomplete', 'off');
-  }
-  input.value = job[field];
-  input.addEventListener('change', () => {
-    if (input.value === job[field]) return;
-    applyCellPatch(job.id, { [field]: input.value });
+function salaryCell(job) {
+  const bucket = salaryBucketOfText(job.salary);
+  const selected = bucket === null ? '' : bucket.label;
+  const options = [{ value: '', label: 'Unknown' }];
+  for (const range of state.meta.salaryRanges) options.push({ value: range.label, label: range.label });
+  const select = cellSelect(options, selected, (value) => {
+    if (value === selected) return;
+    applyCellPatch(job.id, { salary: value });
   });
-  return input;
+  if (typeof job.salary === 'string' && job.salary !== '' && job.salary !== selected) select.title = job.salary;
+  return select;
+}
+
+/**
+ * The Location cell: a dropdown of "Unknown", "Remote" and the 50 states with
+ * DC. A stored location picks the state it names ("Austin, TX" -> Texas), and
+ * picking a state stores its name. No typing.
+ * @param {any} job
+ * @returns {HTMLElement}
+ */
+function locationCell(job) {
+  const selected = locationChoiceOf(job.location);
+  const select = cellSelect(US_LOCATION_CELL_OPTIONS, selected, (value) => {
+    if (value === selected) return;
+    applyCellPatch(job.id, { location: locationValueOf(value) });
+  });
+  if (typeof job.location === 'string' && job.location !== '' && locationValueOf(selected) !== job.location) {
+    select.title = job.location;
+  }
+  return select;
 }
 
 /** @param {any} job @returns {HTMLElement} */
@@ -1563,6 +1729,48 @@ function sponsorsCell(job) {
     if (picked === value) return;
     applyCellPatch(job.id, { sponsorshipStatus: picked });
   });
+}
+
+/**
+ * A read-only cell of one academic field: the value the record states, or a
+ * dash when it states nothing, with the full text as the tooltip so a clipped
+ * cell still tells its story.
+ * @param {any} job
+ * @param {'pis' | 'department' | 'university' | 'expectedStartDate' | 'duration' | 'extensionRange'} field
+ * @returns {HTMLElement}
+ */
+function academicCell(job, field) {
+  const value = academicValuesOf(job)[field];
+  const text = value === '' ? '—' : value;
+  const span = el('span', { className: 'cell-clip', text });
+  if (value === '') {
+    const report = parseReportText(job);
+    const snippet = typeof job.parseSnippet === 'string' ? job.parseSnippet : '';
+    span.title = report === '' ? text : `${report}${snippet === '' ? '' : ` — ${snippet}`}`;
+  } else {
+    span.title = text;
+  }
+  return span;
+}
+
+/**
+ * The one compact line a card prints when a record is an academic role: the
+ * PI(s), the department and the university, then the term it runs for. A record
+ * with no academic detail at all prints nothing.
+ * @param {any} job
+ * @returns {string}
+ */
+function academicLine(job) {
+  if (!hasAcademicFields(job)) return '';
+  const values = academicValuesOf(job);
+  const parts = [];
+  if (values.pis !== '') parts.push(values.pis);
+  if (values.department !== '') parts.push(values.department);
+  if (values.university !== '') parts.push(values.university);
+  const term = [values.expectedStartDate, values.duration].filter((part) => part !== '').join(' · ');
+  if (term !== '') parts.push(term);
+  if (values.extensionRange !== '') parts.push(values.extensionRange);
+  return parts.join(' · ');
 }
 
 /**
@@ -1643,8 +1851,8 @@ function cellFor(columnId, job) {
   if (columnId === 'jobUrl') return jobLinkCell(job);
   if (columnId === 'posted') return postedCell(job);
   if (columnId === 'deadline') return deadlineCell(job);
-  if (columnId === 'salary') return textCellInput(job, 'salary');
-  if (columnId === 'location') return textCellInput(job, 'location', 'us-locations');
+  if (columnId === 'salary') return salaryCell(job);
+  if (columnId === 'location') return locationCell(job);
   if (columnId === 'isContract') return contractCell(job);
   if (columnId === 'optCpt') return optCptCell(job);
   if (columnId === 'sponsors') return sponsorsCell(job);
@@ -1660,6 +1868,12 @@ function cellFor(columnId, job) {
   if (columnId === 'minYearsExp') {
     return el('span', { text: job.minYearsExp === null || job.minYearsExp === undefined ? '—' : String(job.minYearsExp) });
   }
+  if (columnId === 'pis') return academicCell(job, 'pis');
+  if (columnId === 'department') return academicCell(job, 'department');
+  if (columnId === 'university') return academicCell(job, 'university');
+  if (columnId === 'expectedStartDate') return academicCell(job, 'expectedStartDate');
+  if (columnId === 'duration') return academicCell(job, 'duration');
+  if (columnId === 'extensionRange') return academicCell(job, 'extensionRange');
   return el('span', { text: '' });
 }
 
@@ -1674,19 +1888,17 @@ function columnWidthOf(columnId) {
 }
 
 /**
- * Size the sheet from the visible columns: every column carries an explicit px
- * width, so a drag is honoured exactly and the wrapper scrolls sideways once the
- * sheet is wider than the viewport.
+ * Size the sheet from the visible columns: every column carries its pixel width
+ * (a drag, or the spreadsheet default) and the sheet itself is always 100% wide,
+ * so the columns stretch in proportion to fill the pane at any viewport. Only
+ * when the widths add up to more than the pane does `#table-wrap` scroll
+ * sideways, which keeps a dragged column exact instead of clipping it.
  */
 function applyColumnWidths() {
-  let total = 0;
   for (const column of visibleColumns()) {
-    const width = columnWidthOf(column.id);
-    total += width;
     const col = dom.colRefs.get(column.id);
-    if (col !== undefined) col.style.width = `${width}px`;
+    if (col !== undefined) col.style.width = `${columnWidthOf(column.id)}px`;
   }
-  dom.table.style.width = `${total}px`;
 }
 
 /**
@@ -2045,7 +2257,7 @@ function renderRow(job) {
   const line2 = el('span', { className: 'row-line2' });
   line2.appendChild(el('span', { className: 'row-company', text: rowCompany(job) }));
   line2.appendChild(stageBadge(job.stage));
-  const board = boardOf(job);
+  const board = recordBoardLabel(job);
   if (board !== '') line2.appendChild(boardBadge(board));
   if (isNewAlert(job)) line2.appendChild(el('span', { className: 'badge badge-new-alert', text: 'New alert' }));
 
@@ -2069,6 +2281,8 @@ function renderRow(job) {
 
   button.appendChild(title);
   button.appendChild(line2);
+  const academic = academicLine(job);
+  if (academic !== '') button.appendChild(el('span', { className: 'row-line-academic', text: academic }));
   button.appendChild(line3);
   button.addEventListener('click', (event) => {
     selectJob(job.id, { focusHeading: event.detail === 0 });
@@ -2095,7 +2309,10 @@ function stageBadge(stageId) {
 
 /** @param {string} board @returns {HTMLElement} */
 function boardBadge(board) {
-  return el('span', { className: 'badge badge-board', text: board });
+  const label = shortBoardLabel(board);
+  const badge = el('span', { className: 'badge badge-board', text: label === '' ? board : label });
+  if (label !== board) badge.title = board;
+  return badge;
 }
 
 /**
@@ -2203,7 +2420,11 @@ function detailVisible() {
 function inspectorBar() {
   const bar = el('div', { className: 'inspector-bar' });
   bar.appendChild(el('span', { className: 'inspector-title', text: 'Inspector' }));
-  const close = el('button', { className: 'button inspector-close', text: 'Close', attrs: { type: 'button' } });
+  const close = el('button', {
+    className: 'button inspector-close',
+    text: '✕',
+    attrs: { type: 'button', 'aria-label': 'Close inspector', title: 'Close the inspector' },
+  });
   close.addEventListener('click', closeInspector);
   bar.appendChild(close);
   return bar;
@@ -2321,9 +2542,99 @@ function historyLine(events) {
   return events.map((event) => stageLabel(event.toStage)).join(' → ');
 }
 
+/** The keys of the inspector's disclosure blocks, in the order they are drawn. */
+const DISCLOSURE_KEYS = Object.freeze(['academic', 'provenance']);
+
+/**
+ * One disclosure block of the inspector: a plain button that opens a group of
+ * detail on request, so the face of the pane keeps only the core rows. The open
+ * state lives in `state.disclosures`, so a repaint (a save, a stage change) never
+ * slams an open block shut again, and both blocks start closed.
+ * @param {'academic' | 'provenance'} key
+ * @param {string} label
+ * @param {HTMLElement} block
+ * @returns {HTMLElement}
+ */
+function disclosure(key, label, block) {
+  const open = state.disclosures[key] === true;
+  const wrapper = el('section', { className: 'detail-disclosure' });
+  const toggle = el('button', {
+    className: 'button disclosure-toggle',
+    attrs: {
+      type: 'button',
+      'aria-expanded': open ? 'true' : 'false',
+      'aria-controls': `disclosure-${key}`,
+    },
+  });
+  const mark = el('span', { className: 'disclosure-mark', text: open ? '▾' : '▸' });
+  toggle.appendChild(mark);
+  toggle.appendChild(el('span', { className: 'disclosure-label', text: label }));
+  block.id = `disclosure-${key}`;
+  block.hidden = !open;
+  toggle.addEventListener('click', () => {
+    const next = state.disclosures[key] !== true;
+    state.disclosures[key] = next;
+    toggle.setAttribute('aria-expanded', next ? 'true' : 'false');
+    mark.textContent = next ? '▾' : '▸';
+    block.hidden = !next;
+  });
+  wrapper.appendChild(toggle);
+  wrapper.appendChild(block);
+  return wrapper;
+}
+
+/**
+ * The provenance block of the inspector: where the record came from (source,
+ * board, the day it was bookmarked) and the stage history. It is the detail the
+ * user asks for rather than the first thing a record shows.
+ * @param {any} job
+ * @returns {HTMLElement}
+ */
+function provenanceBlock(job) {
+  const dl = el('dl', { className: 'detail-fields provenance-fields' });
+  addTextRow(dl, 'Source', SOURCE_LABELS[job.source] ?? job.source);
+  const board = recordBoardLabel(job);
+  if (board !== '') addRow(dl, 'Board', boardValue(job, shortBoardLabel(board) || board));
+  if (job.bookmarkedAt !== null) addTextRow(dl, 'Bookmarked', localDateOf(job.bookmarkedAt));
+  addTextRow(dl, 'History', historyLine(state.detail.events));
+  return dl;
+}
+
+/**
+ * The academic block of the inspector: one row per academic column, with a
+ * dash where the record states nothing, and the folder the bookmark came from.
+ * It is shown only for a record `hasAcademicFields` calls academic, so a plain
+ * job never carries six rows of dashes.
+ * @param {any} job
+ * @returns {HTMLElement}
+ */
+function academicBlock(job) {
+  const values = academicValuesOf(job);
+  const dl = el('dl', { className: 'detail-fields academic-fields' });
+  for (const column of ACADEMIC_COLUMNS) {
+    const value = values[column.id];
+    addTextRow(dl, column.label, value === '' ? '—' : value);
+  }
+  const folder = typeof job.sourceFolder === 'string' && job.sourceFolder !== '' ? job.sourceFolder : '—';
+  addTextRow(dl, 'Folder', folder);
+  const report = parseReportText(job);
+  if (report !== '') {
+    const value = el('div');
+    value.appendChild(el('span', { text: report }));
+    const snippet = typeof job.parseSnippet === 'string' ? job.parseSnippet : '';
+    if (snippet !== '') value.appendChild(el('p', { className: 'field-hint', text: snippet }));
+    addRow(dl, 'Parsed', value);
+  }
+  return dl;
+}
+
 /** @param {HTMLElement} pane */
 function renderView(pane) {
   const job = state.detail.job;
+  if (state.disclosureJob !== job.id) {
+    state.disclosureJob = job.id;
+    state.disclosures = Object.fromEntries(DISCLOSURE_KEYS.map((key) => [key, false]));
+  }
 
   pane.appendChild(el('h2', { className: 'detail-title', text: job.title, attrs: { tabindex: '-1' } }));
 
@@ -2370,15 +2681,34 @@ function renderView(pane) {
   pane.appendChild(fields);
 
   const meta = el('dl', { className: 'detail-fields' });
-  addTextRow(meta, 'Source', SOURCE_LABELS[job.source] ?? job.source);
-  const board = boardOf(job);
-  if (board !== '') addRow(meta, 'Board', boardValue(job, board));
   if (isArchived(job)) addTextRow(meta, 'Archive', 'Archived - kept, but out of the active list until it is restored');
-  if (job.bookmarkedAt !== null) addTextRow(meta, 'Bookmarked', localDateOf(job.bookmarkedAt));
-  addTextRow(meta, 'History', historyLine(state.detail.events));
-  pane.appendChild(meta);
+  if (meta.childElementCount > 0) pane.appendChild(meta);
+
+  // Summary first, detail on demand: the academic block and the provenance block
+  // sit behind two disclosure rows that start closed, so a record opens on its
+  // core rows and never on a wall of dashes. A row whose posting was parsed
+  // carries the report of that read, so it opens the academic block even when
+  // the page named no academic field - the report says why the fields are blank.
+  if (hasAcademicFields(job) || typeof job.parseStatus === 'string' && job.parseStatus !== '') {
+    pane.appendChild(disclosure('academic', 'Academic details', academicBlock(job)));
+  }
+  pane.appendChild(disclosure('provenance', 'Provenance', provenanceBlock(job)));
 
   const actions = el('div', { className: 'detail-actions' });
+  if (typeof job.url === 'string' && job.url !== '') {
+    const reparseButton = el('button', {
+      className: 'button reparse-button',
+      text: state.busy.reparse ? 'Re-parsing…' : 'Re-parse',
+      attrs: {
+        type: 'button',
+        title: 'Read the posting page again and fill in any field it states',
+        'aria-label': `Re-parse ${job.title} from its posting page`,
+      },
+    });
+    reparseButton.disabled = state.busy.reparse;
+    reparseButton.addEventListener('click', () => reparseJob(job));
+    actions.appendChild(reparseButton);
+  }
   const editButton = el('button', { className: 'button', text: 'Edit', attrs: { type: 'button' } });
   editButton.addEventListener('click', startEdit);
   const deleteButton = el('button', {
@@ -2549,20 +2879,56 @@ function titleField() {
 }
 
 /**
- * The Location input of the add/edit form: a plain text box that offers the same
- * "City, ST" / "Remote" dropdown the Location filter uses, so a job is typed the
- * way the filter looks for it. Free text is still allowed - a job may sit
- * anywhere the list does not name.
+ * The Location dropdown of the add/edit form: "Unknown", "Remote" and the 50
+ * states with DC, the same list the Location cell of the table shows. A saved
+ * location that names a state ("Austin, TX") preselects that state; picking
+ * another one stores its name. No typing.
  * @returns {HTMLElement}
  */
 function locationField() {
-  const wrapper = inputField('location', 'Location', 'text', 200, false);
-  const input = wrapper.querySelector('input');
-  if (input !== null) {
-    input.setAttribute('list', 'us-locations');
-    input.setAttribute('autocomplete', 'off');
-    input.setAttribute('placeholder', 'City, ST or Remote');
+  const wrapper = el('div', { className: 'field' });
+  wrapper.appendChild(el('label', { text: 'Location', attrs: { for: 'f-location' } }));
+  const selected = locationChoiceOf(state.draft.location);
+  const select = el('select', { attrs: { id: 'f-location' } });
+  for (const option of US_LOCATION_CELL_OPTIONS) {
+    const node = el('option', { text: option.label, attrs: { value: option.value } });
+    if (option.value === selected) node.selected = true;
+    select.appendChild(node);
   }
+  select.value = selected;
+  select.addEventListener('change', () => {
+    state.draft.location = locationValueOf(select.value);
+    updateSaveButton();
+  });
+  wrapper.appendChild(select);
+  return wrapper;
+}
+
+/**
+ * The Salary dropdown of the add/edit form: "Unknown" plus the $10,000 buckets
+ * from "$10k–$20k" up to "$190k–$200k", the same list the Salary cell shows.
+ * A saved salary text preselects the bucket its parsed amount falls in; picking
+ * another bucket stores that bucket's label. No typing.
+ * @returns {HTMLElement}
+ */
+function salaryField() {
+  const wrapper = el('div', { className: 'field' });
+  wrapper.appendChild(el('label', { text: 'Salary', attrs: { for: 'f-salary' } }));
+  const bucket = salaryBucketOfText(state.draft.salary);
+  const selected = bucket === null ? '' : bucket.label;
+  const select = el('select', { attrs: { id: 'f-salary' } });
+  select.appendChild(el('option', { text: 'Unknown', attrs: { value: '' } }));
+  for (const range of state.meta.salaryRanges) {
+    const node = el('option', { text: range.label, attrs: { value: range.label } });
+    if (range.label === selected) node.selected = true;
+    select.appendChild(node);
+  }
+  select.value = selected;
+  select.addEventListener('change', () => {
+    state.draft.salary = select.value;
+    updateSaveButton();
+  });
+  wrapper.appendChild(select);
   return wrapper;
 }
 
@@ -2650,7 +3016,7 @@ function boardField() {
   wrapper.appendChild(select);
   if (state.mode === 'edit' && state.detail !== null) {
     const job = state.detail.job;
-    const current = boardOf(job);
+    const current = recordBoardLabel(job);
     if (job.sourceBoardManual !== true && current !== '') {
       wrapper.appendChild(el('p', {
         className: 'field-hint',
@@ -2759,7 +3125,7 @@ function renderForm(pane) {
   grid.appendChild(inputField('postedOn', 'Posted on', 'date', 0, false));
   grid.appendChild(inputField('applicationDeadline', 'Application deadline', 'date', 0, false));
   grid.appendChild(locationField());
-  grid.appendChild(inputField('salary', 'Salary', 'text', 100, false));
+  grid.appendChild(salaryField());
   grid.appendChild(minYearsField());
   grid.appendChild(contractField());
   grid.appendChild(selectField('optCpt', 'OPT/CPT', OPT_CPT_OPTIONS));
@@ -3065,6 +3431,36 @@ function downloadFile(name, text, type) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+/**
+ * Run the import the drawer's format select asks for: Brave bookmarks - the
+ * default, so the common path stays one click - or a JSON backup from disk.
+ */
+function runChosenImport() {
+  if (dom.importFormat.value === 'json') {
+    pickImportFile();
+    return;
+  }
+  runImport();
+}
+
+/**
+ * One short banner line for a bookmark import: the roles inserted, the alerts
+ * the user has now bookmarked and that were promoted into the conference board,
+ * and the duplicate alert rows dropped on the way.
+ * @param {{ found: number, inserted: number, skipped: number, promoted?: number, removed?: number }} run
+ * @returns {string}
+ */
+function bookmarkRunMessage(run) {
+  const promoted = Number.isFinite(run?.promoted) ? run.promoted : 0;
+  const removed = Number.isFinite(run?.removed) ? run.removed : 0;
+  const parts = [
+    `Imported ${run.inserted} new ${run.inserted === 1 ? 'job' : 'jobs'} from ${run.found} bookmarks (${run.skipped} skipped)`,
+  ];
+  if (promoted > 0) parts.push(`promoted ${promoted} bookmarked ${promoted === 1 ? 'role' : 'roles'} into conference`);
+  if (removed > 0) parts.push(`removed ${removed} duplicate ${removed === 1 ? 'alert' : 'alerts'}`);
+  return `${parts.join(', ')}.`;
+}
+
 async function runImport() {
   if (state.busy.import) return;
   clearErrorBanner();
@@ -3078,6 +3474,7 @@ async function runImport() {
     state.busy.import = false;
     const run = {
       startedAt: new Date().toISOString(), status: 'failed', found: 0, inserted: 0, skipped: 0, attributed: 0,
+      promoted: 0, removed: 0,
     };
     state.data.lastImport = run;
     state.lastImport = run;
@@ -3092,10 +3489,10 @@ async function runImport() {
   state.busy.import = false;
   state.lastImport = run;
   persist();
-  if (run.inserted === 0) {
+  if (run.inserted === 0 && Number.isFinite(run.promoted) && run.promoted === 0) {
     showBanner(`No new jobs. ${run.found} bookmarks checked, all already tracked.`, 'info');
   } else {
-    showBanner(`Imported ${run.inserted} new jobs from ${run.found} bookmarks (${run.skipped} skipped).`, 'info');
+    showBanner(bookmarkRunMessage(run), 'info');
   }
   loadBoards();
   loadJobs();
@@ -3240,30 +3637,43 @@ function pageFillNote(filled) {
 }
 
 /**
- * Read the posting pages of the rows a pull just inserted through
- * POST /api/imports/job-pages and fill in the fields a row still has empty. The
- * links go out in batches of at most JOB_PAGE_BATCH, and a page that answers
- * 403 or runs out of time, or a server that cannot be reached, only leaves that
- * row as the alert described it - the merge that already happened is never
- * undone, and the other pages in the batch still answer.
+ * Hand posting links to POST /api/imports/job-pages in batches of at most
+ * JOB_PAGE_BATCH and hand back every answer as one list. A batch the server
+ * refuses, or that cannot be reached, answers nothing for its rows, and every
+ * other batch still answers.
+ * @param {string[]} urls the links to read, without repeats
+ * @returns {Promise<any[]>} the `results` of the route, one entry per link
+ */
+async function readPostingPages(urls) {
+  const list = Array.isArray(urls) ? urls.filter((url) => typeof url === 'string' && url !== '') : [];
+  const results = [];
+  for (let start = 0; start < list.length; start += JOB_PAGE_BATCH) {
+    const batch = list.slice(start, start + JOB_PAGE_BATCH);
+    try {
+      const answer = await postJson('/api/imports/job-pages', { urls: batch });
+      if (answer !== null && typeof answer === 'object' && Array.isArray(answer.results)) {
+        for (const entry of answer.results) results.push(entry);
+      }
+    } catch {
+      // the merge stands, and a page nobody could read contributes nothing
+    }
+  }
+  return results;
+}
+
+/**
+ * Read the posting pages of the rows a pull just inserted and fill in the
+ * fields a row still has empty. A page that answers 403 or runs out of time,
+ * or a server that cannot be reached, only leaves that row as the alert
+ * described it - the merge that already happened is never undone, and the other
+ * pages in the batch still answer.
  * @param {string[]} urls the links to read
  * @returns {Promise<number>} how many rows were filled in
  */
 async function fillInFromPostingPages(urls) {
-  const list = Array.isArray(urls) ? urls.filter((url) => typeof url === 'string' && url !== '') : [];
-  if (list.length === 0) return 0;
-  let updated = 0;
-  for (let start = 0; start < list.length; start += JOB_PAGE_BATCH) {
-    const batch = list.slice(start, start + JOB_PAGE_BATCH);
-    let results = [];
-    try {
-      const answer = await postJson('/api/imports/job-pages', { urls: batch });
-      results = answer !== null && typeof answer === 'object' && Array.isArray(answer.results) ? answer.results : [];
-    } catch {
-      continue; // the merge stands, and a page nobody could read contributes nothing
-    }
-    updated += applyJobPageFacts(state.data, results).updated;
-  }
+  const results = await readPostingPages(urls);
+  if (results.length === 0) return 0;
+  const updated = applyJobPageFacts(state.data, results).updated;
   if (updated > 0) {
     persist();
     loadBoards();
@@ -3271,6 +3681,112 @@ async function fillInFromPostingPages(urls) {
     renderHeader();
   }
   return updated;
+}
+
+/**
+ * Re-read the posting pages of the links given and fill in what the extractor
+ * can read today. The server re-parses the Markdown it already cached first, so
+ * a second pass over a row costs no download, and only a link nobody has read
+ * yet goes back to the network. Fields a row already states are never
+ * overwritten - only a blank one is filled - and nothing is saved until a row
+ * changed.
+ * @param {string[]} urls the links to re-read
+ * @returns {Promise<{ matched: number, filled: number, statuses: Record<string, number> }>}
+ *   how many rows a result named, how many of them changed, and how many rows
+ *   answered each parse status
+ */
+async function reparsePostingPages(urls) {
+  const list = [...new Set((Array.isArray(urls) ? urls : []).filter((url) => typeof url === 'string' && url !== ''))];
+  const statuses = {};
+  const results = await readPostingPages(list);
+  for (const entry of results) {
+    const status = entry !== null && typeof entry === 'object' && typeof entry.parseStatus === 'string'
+      ? entry.parseStatus
+      : '';
+    if (status !== '') statuses[status] = (statuses[status] ?? 0) + 1;
+  }
+  const outcome = applyJobPageFacts(state.data, results);
+  if (outcome.updated > 0) {
+    persist();
+    loadBoards();
+    loadJobs();
+    renderHeader();
+  }
+  return { matched: outcome.matched, filled: outcome.updated, statuses };
+}
+
+/**
+ * One short banner line for a re-parse run: how many roles were read, how many
+ * gained a field, and why the rest stayed blank.
+ * @param {{ matched: number, filled: number, statuses: Record<string, number> }} report
+ * @returns {string}
+ */
+function reparseNote(report) {
+  const matched = Number.isFinite(report?.matched) ? report.matched : 0;
+  if (matched === 0) return 'No posting page was re-read.';
+  const filled = Number.isFinite(report?.filled) ? report.filled : 0;
+  const parts = [`Re-parsed ${matched} ${matched === 1 ? 'role' : 'roles'}`];
+  parts.push(filled > 0 ? `filled in ${filled}` : 'nothing new to fill in');
+  const reasons = Object.entries(report?.statuses ?? {})
+    .filter(([, count]) => Number.isFinite(count) && count > 0)
+    .map(([status, count]) => `${PARSE_STATUS_LABELS[status] ?? status} ${count}`);
+  if (reasons.length > 0) parts.push(reasons.join(', '));
+  return `${parts.join(' · ')}.`;
+}
+
+/**
+ * The posting links of the rows on screen, without repeats, capped at
+ * MAX_REPARSE_URLS so one click never asks the server for a long list.
+ * @returns {string[]}
+ */
+function onScreenUrls() {
+  const urls = [];
+  for (const job of state.jobs) {
+    const url = job !== null && typeof job === 'object' ? job.url : '';
+    if (typeof url === 'string' && url !== '' && !urls.includes(url)) urls.push(url);
+    if (urls.length >= MAX_REPARSE_URLS) break;
+  }
+  return urls;
+}
+
+/**
+ * Re-parse every role on screen through POST /api/imports/job-pages: the links
+ * go out in batches, the answers fill the blank fields of the rows and the
+ * banner says what was filled and why the rest stayed blank.
+ */
+async function reparseView() {
+  if (state.busy.reparse) return;
+  clearErrorBanner();
+  const urls = onScreenUrls();
+  if (urls.length === 0) {
+    showBanner('There is no role on screen with a posting link to re-parse.', 'info');
+    return;
+  }
+  state.busy.reparse = true;
+  renderAll();
+  const report = await reparsePostingPages(urls);
+  state.busy.reparse = false;
+  if (state.selectedId !== null) loadDetail(state.selectedId);
+  renderAll();
+  showBanner(reparseNote(report), 'info');
+}
+
+/**
+ * Re-parse the one role the inspector is showing, so a single blank posting
+ * can be asked for again without touching the rest of the list.
+ * @param {any} job the record on screen
+ */
+async function reparseJob(job) {
+  if (state.busy.reparse) return;
+  if (job === null || typeof job !== 'object' || typeof job.url !== 'string' || job.url === '') return;
+  clearErrorBanner();
+  state.busy.reparse = true;
+  renderAll();
+  const report = await reparsePostingPages([job.url]);
+  state.busy.reparse = false;
+  if (state.selectedId !== null) loadDetail(state.selectedId);
+  renderAll();
+  showBanner(reparseNote(report), 'info');
 }
 
 /**
@@ -3501,6 +4017,17 @@ function resetSeenHistory() {
   showBanner(`Seen-alert history reset (${count} entries forgotten).`, 'info');
 }
 
+/**
+ * Download the export the drawer's format select asks for, reusing the three
+ * export functions below unchanged.
+ */
+function runChosenExport() {
+  const format = dom.exportFormat.value;
+  if (format === 'csv') exportCsv();
+  else if (format === 'pdf') exportPdf();
+  else exportJson();
+}
+
 /** Download every stored job and stage event as a JSON backup. */
 function exportJson() {
   downloadFile(`jobtracker-${todayLocalDate()}.json`, toJson(state.data), 'application/json');
@@ -3511,6 +4038,25 @@ function exportJson() {
 function exportCsv() {
   downloadFile(`jobtracker-${todayLocalDate()}.csv`, toCsv(state.jobs), 'text/csv;charset=utf-8');
   showBanner(`Exported ${state.jobs.length} jobs as CSV.`, 'info');
+}
+
+/**
+ * Download the list exactly as it is on screen (same filters and sort) as the
+ * landscape PDF table a professor scans: Role, PI(s), Department, University,
+ * Expected start, Duration, Extension, Status and Role link, every cell
+ * sanitized and every role link clickable.
+ */
+function exportPdf() {
+  const report = buildPdfReport(state.jobs, { date: todayLocalDate() });
+  downloadFile(report.fileName, report.bytes, 'application/pdf');
+  if (report.rows === 0) {
+    showBanner('Exported an empty PDF table: no roles match the current filters.', 'info');
+    return;
+  }
+  showBanner(
+    `Exported ${report.rows} roles as a PDF table (${report.pages} page${report.pages === 1 ? '' : 's'}).`,
+    'info',
+  );
 }
 
 function pickImportFile() {

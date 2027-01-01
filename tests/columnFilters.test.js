@@ -236,3 +236,47 @@ test('columnFilterValueOf and contractText read one value per column', () => {
   assert.equal(contractText({}), 'No');
   assert.equal(contractText(null), 'No');
 });
+
+test('the academic columns compare the values their cells show', () => {
+  const rows = [
+    {
+      title: 'Predoc', pis: ['Jane Doe', 'John Smith'], department: 'Department of Economics',
+      university: 'Harvard University', expectedStartDate: 'Summer 2026', duration: '1 year',
+      extensionRange: 'Renewable', sourceFolder: 'NBER',
+    },
+    {
+      title: 'RA', pis: 'Prof. Jane Doe', university: 'University of Chicago',
+      expectedStartDate: 'July 2026', duration: '12 months',
+      extensionRange: 'With possibility of extension up to 1 additional year', sourceFolder: 'NBER 2026',
+    },
+    { title: 'Data Analyst', sourceFolder: '' },
+  ];
+  const found = (raw) => {
+    const conditions = normalizeColumnFilters(raw);
+    return rows.filter((job) => matchesColumnFilters(job, conditions)).map((job) => job.title);
+  };
+
+  for (const id of ['pis', 'department', 'university', 'expectedStartDate', 'duration', 'extensionRange']) {
+    assert.equal(columnFilterKindOf(id), 'text', `${id} compares text`);
+  }
+  assert.equal(columnFilterValueOf(rows[0], 'pis'), 'Jane Doe, John Smith', 'the PI cell joins the names');
+  assert.equal(columnFilterValueOf(rows[1], 'pis'), 'Jane Doe', 'a list stored as text is read the same way');
+  assert.equal(columnFilterValueOf(rows[2], 'duration'), '');
+  assert.equal(columnFilterValueOf(rows[2], 'department'), '');
+
+  assert.deepEqual(found({ pis: { op: 'contains', value: 'john' } }), ['Predoc']);
+  assert.deepEqual(found({ university: { op: 'contains', value: 'chicago' } }), ['RA']);
+  assert.deepEqual(found({ department: { op: 'isNotEmpty' } }), ['Predoc']);
+  assert.deepEqual(found({ expectedStartDate: { op: 'contains', value: '2026' } }), ['Predoc', 'RA']);
+  assert.deepEqual(found({ duration: { op: 'equals', value: '1 year' } }), ['Predoc']);
+  assert.deepEqual(found({ extensionRange: { op: 'startsWith', value: 'with' } }), ['RA']);
+  assert.deepEqual(found({ pis: { op: 'isEmpty' } }), ['Data Analyst']);
+});
+
+test('the folder is no longer a table column, so no condition can narrow on it', () => {
+  assert.equal('folder' in COLUMN_FILTER_COLUMNS, false, 'the Folder column is gone');
+  assert.equal(TABLE_COLUMNS.some((column) => column.id === 'folder'), false);
+  assert.equal(columnFilterKindOf('folder'), null);
+  assert.equal(columnFilterValueOf({ title: 'Predoc', sourceFolder: 'NBER' }, 'folder'), null);
+  assert.throws(() => normalizeColumnFilters({ folder: { op: 'equals', value: 'nber' } }));
+});

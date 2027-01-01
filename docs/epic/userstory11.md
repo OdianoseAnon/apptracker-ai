@@ -19,7 +19,7 @@ cream-and-yellow editorial palette, so a 20-column table stays legible for an ho
   `--accent-hover: #eab308`, `--on-accent: #1d1c18`, `--border: #d9d1bb`, `--muted: #5a564b`, `--danger: #b42318`,
   `--link: #7c5c00`, `--focus-ring: #1d1c18`, `--glow`, `--bg-image`, `--board`, `--board-bg`, and the five
   `--stage-*` / `--stage-*-bg` pairs.
-- `docs/03-ui-and-workflow-spec.md` documents the v1 dark UI only and is not edited by this story.
+- `docs/03UiAndWorkflowSpec.md` documents the v1 dark UI only and is not edited by this story.
 
 ## Intended Architecture
 

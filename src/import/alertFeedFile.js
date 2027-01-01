@@ -201,7 +201,7 @@ async function htmlSnippet(response) {
  */
 function htmlFeedMessage(html, host) {
   if (html.includes('script function not found') || html.includes('function not found: doget')) {
-    return `The alerts feed at ${host} answered "Script function not found: doGet", so the web app is deployed from an older Code.gs. In the Apps Script editor paste docs/apps-script/Code.gs, then Deploy > Manage deployments > Edit > Version: New version > Deploy.`;
+    return `The alerts feed at ${host} answered "Script function not found: doGet", so the web app is deployed from an older Code.gs. In the Apps Script editor paste docs/appsScript/Code.gs, then Deploy > Manage deployments > Edit > Version: New version > Deploy.`;
   }
   if (html.includes('accounts.google.com') || html.includes('choose an account') || html.includes('sign in')) {
     return `The alerts feed at ${host} answered with a Google sign-in page instead of JSON. In Apps Script open Deploy > Manage deployments, set "Who has access" to "Anyone" (keep the address private, or set CONFIG.TOKEN and JOBTRACKER_ALERTS_TOKEN), then redeploy.`;

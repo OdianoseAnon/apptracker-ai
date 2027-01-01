@@ -13,6 +13,7 @@ import {
   salaryFactsOf,
   shortSalaryOf,
 } from '../src/import/jobPageIngest.js';
+import { cachedMarkdownOf, clearMarkdownCache } from '../src/import/markdownCache.js';
 
 /** A posting page with the facts scattered among nav chrome. */
 const PAGE = [
@@ -110,14 +111,22 @@ test('looksLikeProse rejects fragments, links and cookie banners', () => {
   assert.equal(looksLikeProse('A '.repeat(200)), false, 'a paragraph is not a sentence');
 });
 
-test('parseJobPageText returns the salary facts and the sentences', () => {
+test('parseJobPageText returns the salary facts, the sentences and the parse report', () => {
   const facts = parseJobPageText('Salary: $120,000 - $150,000 per year. We sponsor H-1B visas for this role.');
-  assert.deepEqual(Object.keys(facts).sort(), ['authorization', 'salaryMax', 'salaryMin', 'salaryRange']);
+  assert.deepEqual(
+    Object.keys(facts).sort(),
+    ['academic', 'authorization', 'parseConfidence', 'parseStatus', 'salaryMax', 'salaryMin', 'salaryRange', 'snippet'],
+  );
   assert.equal(facts.salaryRange, '$120K–$150K');
   assert.equal(facts.salaryMin, 120000);
   assert.equal(facts.salaryMax, 150000);
   assert.deepEqual(facts.authorization, ['We sponsor H-1B visas for this role.']);
-  assert.equal(JSON.stringify(facts).includes('120,000'), false, 'no raw figure and no page text is carried out');
+  assert.deepEqual(facts.academic, {}, 'a page that names no PI-facing fact adds no academic field');
+  assert.equal(facts.parseStatus, 'unmatched', 'the text was read and named no academic field');
+  assert.equal(facts.parseConfidence, 0);
+  assert.equal(facts.snippet, 'Salary: $120,000 - $150,000 per year. We sponsor H-1B visas for this role.');
+  assert.equal(JSON.stringify(facts).includes('120,000'), true, 'the snippet keeps the text that was read');
+  assert.equal('html' in facts, false, 'no markup is carried out');
 });
 
 test('ingestJobPage fetches once, keeps the facts and hands back no HTML', async () => {
@@ -140,8 +149,13 @@ test('ingestJobPage fetches once, keeps the facts and hands back no HTML', async
   assert.equal(result.authorization.length, 2);
   assert.deepEqual(
     Object.keys(result).sort(),
-    ['authorization', 'board', 'ok', 'reason', 'salaryMax', 'salaryMin', 'salaryRange', 'url'],
+    ['academic', 'authorization', 'board', 'fromCache', 'markdownChars', 'ok', 'parseConfidence', 'parseStatus',
+      'reason', 'salaryMax', 'salaryMin', 'salaryRange', 'snippet', 'source', 'url'],
   );
+  assert.equal(result.source, 'html');
+  assert.equal(result.fromCache, false, 'a page read for the first time came off the network');
+  assert.equal(result.markdownChars > 0, true, 'the page was normalised to Markdown before it was parsed');
+  assert.equal(result.parseStatus, 'unmatched');
   assert.equal(JSON.stringify(result).includes('<'), false, 'no markup leaves the function');
   assert.equal('html' in result, false);
   assert.equal('responsibilities' in result, false, 'the bulky description is never kept');
@@ -158,18 +172,72 @@ test('ingestJobPage names the board its link host belongs to', async () => {
   assert.equal(other.board, '');
 });
 
-test('ingestJobPage refuses a page that is not HTML and one that runs out of time', async () => {
-  const pdf = await ingestJobPage('https://acme.example/jobs/spec.pdf', {
+/** A tiny uncompressed PDF: one page, two drawn lines of text. */
+function tinyPdf(lines) {
+  const body = lines.map((line) => `(${line}) Tj 0 -14 Td`).join(' ');
+  const stream = `BT /F1 12 Tf 72 720 Td ${body} ET`;
+  return `%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\n2 0 obj<</Length ${stream.length}>>stream\n${stream}\nendstream\nendobj\n%%EOF\n`;
+}
+
+test('ingestJobPage reads a PDF posting into Markdown and parses it like a page', async () => {
+  const pdf = tinyPdf([
+    'Predoctoral Fellowship',
+    'The fellow will work with Professor Jane Doe on applied economics.',
+    'The appointment is for one year. Start date: Fall 2026.',
+  ]);
+  const bytes = Buffer.from(pdf, 'latin1');
+  const calls = [];
+  const result = await ingestJobPage('https://www.nber.org/sites/default/files/2026-11/Ji%20PreDoc%20Ad%202026%20%281%29.pdf', {
+    fetch: async (url, init) => {
+      calls.push({ url, init });
+      return {
+        ok: true, status: 200,
+        headers: { get: () => 'application/pdf' },
+        arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
+      };
+    },
+  });
+  assert.equal(calls.length, 1, 'one GET per posting');
+  assert.equal(calls[0].init.headers.Accept.includes('application/pdf'), true, 'the fetch asks for a PDF too');
+  assert.equal(result.ok, true);
+  assert.equal(result.source, 'pdf');
+  assert.deepEqual(result.academic.pis, ['Jane Doe']);
+  assert.equal(result.academic.expectedStartDate, 'Fall 2026');
+  assert.equal(result.academic.duration, 'one year');
+  assert.equal(result.parseStatus, 'ok');
+  assert.equal(result.parseConfidence > 0, true, 'a parsed row reports how sure the reading is');
+  assert.equal(JSON.stringify(result).includes('%PDF'), false, 'no raw PDF bytes leave the function');
+});
+
+test('ingestJobPage reports a PDF that holds no readable text as no-text-pdf', async () => {
+  const bytes = Buffer.from('%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\n%%EOF\n', 'latin1');
+  const result = await ingestJobPage('https://acme.example/jobs/scan.pdf', {
     fetch: async () => ({
-      ok: true, status: 200, headers: { get: () => 'application/pdf' }, text: async () => '%PDF-1.4',
+      ok: true, status: 200,
+      headers: { get: () => 'application/pdf' },
+      arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
     }),
   });
-  assert.equal(pdf.ok, false);
-  assert.match(pdf.reason, /not HTML/);
-  assert.equal(pdf.salaryRange, '');
-  assert.equal(pdf.salaryMin, null);
-  assert.equal(pdf.board, '');
-  assert.deepEqual(pdf.authorization, []);
+  assert.equal(result.ok, true, 'the bytes were fetched, only the text was missing');
+  assert.equal(result.parseStatus, 'no-text-pdf');
+  assert.deepEqual(result.academic, {});
+  assert.equal(result.salaryRange, '');
+  assert.equal(result.snippet, '');
+});
+
+test('ingestJobPage refuses a page that is neither HTML nor a PDF, and one that runs out of time', async () => {
+  const image = await ingestJobPage('https://acme.example/jobs/photo.png', {
+    fetch: async () => ({
+      ok: true, status: 200, headers: { get: () => 'image/png' }, text: async () => 'binary',
+    }),
+  });
+  assert.equal(image.ok, false);
+  assert.match(image.reason, /not HTML/);
+  assert.equal(image.parseStatus, 'fetch-failed', 'a page that contributed nothing says its fetch failed');
+  assert.equal(image.salaryRange, '');
+  assert.equal(image.salaryMin, null);
+  assert.equal(image.board, '');
+  assert.deepEqual(image.authorization, []);
 
   const slow = await ingestJobPage('https://acme.example/jobs/slow', {
     timeoutMs: 5000,
@@ -182,6 +250,7 @@ test('ingestJobPage refuses a page that is not HTML and one that runs out of tim
   assert.equal(slow.ok, false);
   assert.match(slow.reason, /longer than 5 s/);
   assert.equal(slow.salaryRange, '');
+  assert.equal(slow.parseStatus, 'fetch-failed');
 });
 
 test('ingestJobPage reports a failed fetch, a non-job link and a batch in order', async () => {
@@ -246,4 +315,59 @@ test('ingestJobPages keeps a batch inside the concurrency ceiling and reports ea
 
   const gentle = await ingestJobPages(urls.slice(0, 2), { fetch: fakeFetch, concurrency: 1 });
   assert.deepEqual(gentle.map((entry) => entry.ok), [true, true], 'one at a time still answers every link');
+});
+
+test('a re-parse reads the cached Markdown instead of fetching the page again', async () => {
+  clearMarkdownCache();
+  const calls = [];
+  const fakeFetch = async (url) => {
+    calls.push(url);
+    return { ok: true, status: 200, headers: { get: () => 'text/html' }, text: async () => PAGE };
+  };
+  const url = 'https://acme.example/careers/cached-analyst';
+
+  const first = await ingestJobPage(url, { fetch: fakeFetch });
+  assert.equal(first.fromCache, false, 'a page read for the first time came off the network');
+  assert.equal(calls.length, 1);
+  assert.equal(cachedMarkdownOf(url) !== null, true, 'the Markdown is kept for a second pass');
+
+  const second = await ingestJobPage(url, { fetch: fakeFetch, preferCache: true });
+  assert.equal(calls.length, 1, 'the cached pass made no request');
+  assert.equal(second.fromCache, true);
+  assert.equal(second.ok, true);
+  assert.equal(second.salaryRange, first.salaryRange, 'the cached text gives the same facts');
+  assert.equal(second.parseStatus, first.parseStatus);
+  assert.equal(second.source, 'html', 'the cached entry remembers what it was read from');
+
+  const fresh = await ingestJobPage(url, { fetch: fakeFetch });
+  assert.equal(calls.length, 2, 'a plain read still fetches, so a pull sees a changed page');
+
+  const cold = await ingestJobPage('https://acme.example/careers/never-read-anywhere', {
+    fetch: fakeFetch, preferCache: true,
+  });
+  assert.equal(cold.fromCache, false, 'a link nobody has read yet goes to the network');
+  assert.equal(calls.length, 3);
+
+  const batch = await ingestJobPages([url], { fetch: async () => { throw new Error('never called'); }, preferCache: true });
+  assert.equal(batch[0].fromCache, true, 'a batch asked for the cache answers without a fetch');
+});
+
+test('ingestJobPage labels a JavaScript shell page as js-shell', async () => {
+  clearMarkdownCache();
+  const shell = '<html><body><div id="app">Loading…</div></body></html>';
+  const result = await ingestJobPage('https://acme.example/careers/shell-page', {
+    fetch: async () => ({ ok: true, status: 200, headers: { get: () => 'text/html' }, text: async () => shell }),
+  });
+  assert.equal(result.ok, true, 'the page answered');
+  assert.equal(result.parseStatus, 'js-shell', 'the shell says why the fields are blank');
+  assert.deepEqual(result.academic, {});
+  assert.equal(result.salaryRange, '');
+
+  const interfolio = '<html><body><h1>Research Assistant</h1><p>{{$ctrl.job.title}}</p></body></html>';
+  const bindings = await ingestJobPage('https://apply.interfolio.com/999999', {
+    fetch: async () => ({ ok: true, status: 200, headers: { get: () => 'text/html' }, text: async () => interfolio }),
+  });
+  assert.equal(bindings.parseStatus, 'js-shell', 'an unfilled template is a shell, not a plain miss');
+  assert.equal(bindings.board, '', 'a host that names no known board still reports none');
+  assert.ok(bindings.snippet.includes('{{$ctrl'), 'the template text that was read is kept as the preview');
 });

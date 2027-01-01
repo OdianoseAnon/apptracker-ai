@@ -317,6 +317,111 @@ test('applyJobPageFacts quotes whole sentences, drops failed pages and tolerates
   assert.equal(data.jobs.length, 1, 'no page result ever adds a row');
 });
 
+test('applyJobPageFacts fills the academic facts a posting page states and never replaces them', () => {
+  const data = emptyData();
+  mergeAlerts(data, {
+    items: [{ url: 'https://www.nber.org/job-openings/ra', title: 'Research Assistant', company: 'NBER' }],
+  }, T1);
+
+  const outcome = applyJobPageFacts(data, [{
+    url: 'https://www.nber.org/job-openings/ra', ok: true, reason: '', board: '', salaryRange: '',
+    authorization: [],
+    academic: {
+      pis: ['Prof. Jane Doe'], department: 'Department of Economics', university: 'Harvard University',
+      expectedStartDate: 'Summer 2026', duration: '1 year', extensionRange: 'Renewable',
+    },
+  }], T2);
+  assert.deepEqual(outcome, { matched: 1, updated: 1 });
+
+  const job = data.jobs[0];
+  assert.deepEqual(job.pis, ['Jane Doe'], 'an honorific is dropped on the way in');
+  assert.equal(job.department, 'Department of Economics');
+  assert.equal(job.university, 'Harvard University');
+  assert.equal(job.expectedStartDate, 'Summer 2026');
+  assert.equal(job.duration, '1 year');
+  assert.equal(job.extensionRange, 'Renewable');
+  assert.equal(job.updatedAt, T2);
+
+  const again = applyJobPageFacts(data, [{
+    url: 'https://www.nber.org/job-openings/ra', ok: true, reason: '', board: '', salaryRange: '',
+    authorization: [],
+    academic: { pis: ['John Smith'], university: 'Yale University', duration: '2 years' },
+  }], T1);
+  assert.deepEqual(again, { matched: 1, updated: 0 }, 'a row that already states the facts is left alone');
+  assert.deepEqual(job.pis, ['Jane Doe']);
+  assert.equal(job.university, 'Harvard University');
+  assert.equal(job.duration, '1 year');
+  assert.equal(job.updatedAt, T2, 'a page that filled nothing in does not move the timestamp');
+});
+
+test('applyJobPageFacts records the parse report, a failed fetch included', () => {
+  const data = emptyData();
+  mergeAlerts(data, {
+    items: [
+      { url: 'https://www.nber.org/job-openings/ra', title: 'Research Assistant', company: 'NBER' },
+      { url: 'https://www.nber.org/job-openings/scan', title: 'Scanned advert', company: 'NBER' },
+    ],
+  }, T1);
+
+  const outcome = applyJobPageFacts(data, [
+    {
+      url: 'https://www.nber.org/job-openings/ra', ok: true, reason: '', board: '', salaryRange: '$60K–$70K',
+      authorization: [], academic: { pis: ['Yunan Ji'] },
+      parseStatus: 'ok', parseConfidence: 0.83, snippet: 'Economics Predoctoral Fellowship at Georgetown University',
+    },
+    {
+      url: 'https://www.nber.org/job-openings/scan', ok: false, reason: 'the page answered 403', board: '',
+      salaryRange: '', authorization: [], academic: {}, parseStatus: 'fetch-failed', parseConfidence: 0, snippet: '',
+    },
+  ], T2);
+  assert.deepEqual(outcome, { matched: 2, updated: 2 });
+
+  const [ra, scan] = data.jobs;
+  assert.equal(ra.parseStatus, 'ok');
+  assert.equal(ra.parseConfidence, 0.83);
+  assert.equal(ra.parseSnippet, 'Economics Predoctoral Fellowship at Georgetown University');
+  assert.deepEqual(ra.pis, ['Yunan Ji']);
+  assert.equal(ra.salary, '$60K–$70K');
+  assert.equal(scan.parseStatus, 'fetch-failed', 'a failed fetch still says why the row is blank');
+  assert.equal(scan.parseConfidence, 0);
+  assert.equal(scan.salary, '', 'a failed fetch fills nothing but the report');
+  assert.deepEqual(scan.pis, []);
+
+  const coerced = coerceData({
+    jobs: [
+      { id: 1, title: 'Row', parseStatus: 'nope', parseConfidence: 4, parseSnippet: 'x'.repeat(400) },
+      { id: 2, title: 'Old row' },
+      { id: 3, title: 'Shell row', parseStatus: 'js-shell', parseConfidence: 0, parseSnippet: 'Loading…' },
+    ],
+  });
+  assert.equal(coerced.jobs[0].parseStatus, '', 'an unknown parse status is dropped');
+  assert.equal(coerced.jobs[0].parseConfidence, 1, 'a confidence out of range is clamped');
+  assert.equal(coerced.jobs[0].parseSnippet.length, 240, 'the preview is capped');
+  assert.equal(coerced.jobs[1].parseStatus, '', 'a record saved before the report existed loads with an empty one');
+  assert.equal(coerced.jobs[1].parseConfidence, null);
+  assert.equal(coerced.jobs[2].parseStatus, 'js-shell', 'a JavaScript shell survives a save and a reload');
+});
+
+test('applyJobPageFacts stores js-shell and the retrieved chunk preview', () => {
+  const data = emptyData();
+  mergeAlerts(data, {
+    items: [{ url: 'https://apply.interfolio.com/123456', title: 'Predoc', company: 'Georgetown University' }],
+  }, T1);
+
+  const outcome = applyJobPageFacts(data, [{
+    url: 'https://apply.interfolio.com/123456', ok: true, reason: '', board: 'interfolio', salaryRange: '',
+    authorization: [], academic: {}, parseStatus: 'js-shell', parseConfidence: 0,
+    snippet: 'Research Assistant {{$ctrl.job.title}}',
+  }], T2);
+
+  assert.deepEqual(outcome, { matched: 1, updated: 1 });
+  const [job] = data.jobs;
+  assert.equal(job.parseStatus, 'js-shell');
+  assert.equal(job.parseSnippet, 'Research Assistant {{$ctrl.job.title}}',
+    'the chunk that was read is kept, so the blank fields can be explained');
+  assert.equal(job.updatedAt, T2);
+});
+
 test('an alert item titled with an [image: …] caption is skipped, never saved as a job', () => {
   const data = emptyData();
   const run = mergeAlerts(data, {

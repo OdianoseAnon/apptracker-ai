@@ -84,7 +84,7 @@ public/
   app.js
   styles.css
 tests/
-  fixtures/bookmarks.sample.json   # synthetic Chromium bookmarks file (no personal data)
+  fixtures/bookmarksSample.json   # synthetic Chromium bookmarks file (no personal data)
   url.test.js  dates.test.js  braveBookmarks.test.js  importJobs.test.js
   jobsApi.test.js  persistence.test.js  readOnlyGuard.test.js
 data/                           # created at runtime; git-ignored
@@ -402,7 +402,7 @@ Other rules:
 
 All tests use `node:test`, `node:assert/strict`, and a temp DB at
 `fs.mkdtempSync(path.join(os.tmpdir(), 'jobtracker-'))` passed via `JOBTRACKER_DB_PATH` (or directly to
-`openDb`). Tests must not read or write the real Brave profile; they use `tests/fixtures/bookmarks.sample.json`
+`openDb`). Tests must not read or write the real Brave profile; they use `tests/fixtures/bookmarksSample.json`
 written to the temp directory. Every test creates its own temp dir and removes it in `after()`.
 
 | # | File | Must cover |
@@ -415,7 +415,7 @@ written to the temp directory. Every test creates its own temp dir and removes i
 | 6 | `persistence.test.js` | Create → close DB → reopen same file → data present, `PRAGMA user_version` is `1`, `migrate` twice is a no-op, job count stable. Also assert `sqlite_master` holds exactly the tables `jobs`, `stage_events`, `import_runs` (ignoring `sqlite_%` internals). |
 | 7 | `readOnlyGuard.test.js` | Static: read `src/import/braveBookmarks.js` source and assert it contains none of `writeFile`, `appendFile`, `rename`, `unlink`, `rm(`, `rmdir`, `createWriteStream`, `copyFile`, `truncate`, `openSync`, `fs/promises`; assert it does contain `readFileSync`. Dynamic: copy the fixture to a temp path, hash it (SHA-256) and stat `mtimeMs`, run an import, assert hash and `mtimeMs` are identical and no new files appeared next to it. |
 
-Fixture contents (`tests/fixtures/bookmarks.sample.json`, synthetic — no real URLs or names): Chromium shape
+Fixture contents (`tests/fixtures/bookmarksSample.json`, synthetic — no real URLs or names): Chromium shape
 with `Bookmarks bar` → folder `jobs` holding 2 direct URL bookmarks, sub-folder `archive` with 2 more,
 sub-folder `empty`, a folder node with no `children` key, one duplicate URL placed **after** the original it
 duplicates, one `javascript:` bookmark, and one `file:` bookmark. `roots.other` and `roots.synced` exist and

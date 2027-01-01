@@ -10,7 +10,7 @@ import { readBraveSnapshot } from '../src/import/braveSnapshot.js';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(HERE, '..');
 const GUARDED_SOURCE = path.join(REPO_ROOT, 'src', 'import', 'braveBookmarks.js');
-const FIXTURE_PATH = path.join(HERE, 'fixtures', 'bookmarks.sample.json');
+const FIXTURE_PATH = path.join(HERE, 'fixtures', 'bookmarksSample.json');
 const FOLDER = 'Bookmarks bar/jobs';
 
 const FORBIDDEN = [
@@ -40,7 +40,13 @@ const SERVER_FILES = [
   'src/import/alertFeedFile.js',
   'src/import/gmailImap.js',
   'src/import/jobPageIngest.js',
+  'src/import/htmlToMarkdown.js',
+  'src/import/markdownCache.js',
+  'src/import/pdfText.js',
   'src/domain/alertParser.js',
+  'src/domain/academicExtract.js',
+  'src/domain/academicFields.js',
+  'src/domain/boardLabels.js',
   'src/domain/boards.js',
   'src/domain/columnFilters.js',
   'src/domain/dates.js',
@@ -114,7 +120,7 @@ test('the Gmail reader only ever sends read-only IMAP commands', () => {
 });
 
 test('the Apps Script bridge only reads Gmail: no label, mark-read, trash or send call', () => {
-  const source = fs.readFileSync(path.join(REPO_ROOT, 'docs', 'apps-script', 'Code.gs'), 'utf8');
+  const source = fs.readFileSync(path.join(REPO_ROOT, 'docs', 'appsScript', 'Code.gs'), 'utf8');
   const gmailCalls = [...source.matchAll(/\.(\w+)\(/g)].map((match) => match[1]);
   const forbidden = [
     'markRead', 'markUnread', 'moveToTrash', 'moveToArchive', 'moveToInbox', 'setLabel', 'addLabel',
@@ -157,6 +163,7 @@ test('no browser file and no served module ever mentions the Gmail credentials',
   for (const relative of [
     'public/app.js', 'public/storage.js', 'public/index.html', 'public/styles.css', 'public/favicon.svg',
     'src/domain/alertParser.js', 'src/domain/emailMessage.js',
+    'src/domain/academicFields.js', 'src/domain/pdfReport.js',
   ]) {
     const source = fs.readFileSync(path.join(REPO_ROOT, relative), 'utf8');
     for (const token of ['GMAIL_USER', 'GMAIL_APP_PASSWORD', '.env']) {

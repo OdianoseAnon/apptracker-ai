@@ -27,7 +27,7 @@ It runs as a local web app: one Node.js process started from the repository, ser
 | Runtime | Node.js ≥ 24 (verified v26.15.1), **zero** runtime npm dependencies |
 | Capture source | Brave bookmarks, default profile, folder `Bookmarks bar/jobs` |
 | Network | Local only. No outbound requests, no telemetry, no fonts/CDNs |
-| AI | **None in v1** — see `04-roadmap-and-future-hooks.md` |
+| AI | **None in v1** — see `04RoadmapAndFutureHooks.md` |
 
 ## 3. Glossary
 
@@ -194,7 +194,7 @@ Not in v1, in any form, even partially:
 
 ## 8. Backlog (deferred — *not* built now)
 
-Rationale and hook points live in `04-roadmap-and-future-hooks.md`.
+Rationale and hook points live in `04RoadmapAndFutureHooks.md`.
 
 | Id | Item | Target |
 |---|---|---|

@@ -6,9 +6,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { findFolder, flattenFolder, readBookmarksFile } from '../src/import/braveBookmarks.js';
 import { boardsFolderOf, findBoardsFolder, flattenBoards } from '../src/import/braveBookmarks.js';
+import { findAcademicFolder, flattenAcademicFolder } from '../src/import/braveBookmarks.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const FIXTURE_PATH = path.join(HERE, 'fixtures', 'bookmarks.sample.json');
+const FIXTURE_PATH = path.join(HERE, 'fixtures', 'bookmarksSample.json');
 
 /** @returns {any} a fresh copy of the parsed fixture */
 function fixture() {
@@ -275,5 +276,65 @@ test('flattenBoards falls back to the registrable host when a bookmark has no na
       folderPath: 'Bookmarks bar/boards',
     },
   ]);
+});
+
+test('findAcademicFolder resolves the NBER folder next to the jobs folder, or null when it is absent', () => {
+  assert.equal(findAcademicFolder(fixture(), 'Bookmarks bar/jobs'), null,
+    'the sample fixture keeps no NBER folder, and that is not an error');
+
+  const doc = fixture();
+  doc.roots.bookmark_bar.children.push({
+    type: 'folder', name: 'NBER', id: '90', children: [
+      { type: 'url', name: 'Predoc', url: 'https://www.nber.org/job-openings/1' },
+    ],
+  });
+  const found = findAcademicFolder(doc, 'Bookmarks bar/jobs');
+  assert.equal(found.folderPath, 'Bookmarks bar/NBER');
+  assert.equal(found.folder.name, 'NBER');
+  assert.equal(found.folder.id, '90');
+
+  const lower = fixture();
+  lower.roots.bookmark_bar.children.push({ type: 'folder', name: 'nber', id: '91', children: [] });
+  assert.equal(findAcademicFolder(lower, 'bookmarks bar/JOBS').folder.name, 'nber',
+    'the folder path is matched case-insensitively');
+
+  const bookmark = fixture();
+  bookmark.roots.bookmark_bar.children.push({ type: 'url', name: 'NBER', url: 'https://www.nber.org/' });
+  assert.equal(findAcademicFolder(bookmark, 'Bookmarks bar/jobs'), null, 'a bookmark is not a folder');
+
+  assert.equal(findAcademicFolder(fixture(), 'Bookmarks bar'), null, 'a root jobs folder has no sibling');
+  assert.equal(findAcademicFolder(fixture(), ''), null);
+});
+
+test('flattenAcademicFolder tags every bookmark with the folder it came from', () => {
+  const doc = fixture();
+  doc.roots.bookmark_bar.children.push({
+    type: 'folder', name: 'NBER', id: '90', children: [
+      {
+        type: 'url', name: 'Predoc', url: 'https://www.nber.org/job-openings/1',
+        date_added: '13442465399389775',
+      },
+      {
+        type: 'folder', name: '2026', children: [
+          { type: 'url', name: 'RA (Summer 2026)', url: 'https://www.nber.org/job-openings/2' },
+          { type: 'url', name: 'Bookmarklet', url: 'javascript:void(0)' },
+        ],
+      },
+    ],
+  });
+  const found = findAcademicFolder(doc, 'Bookmarks bar/jobs');
+  assert.deepEqual(flattenAcademicFolder(found.folder, 'NBER'), [
+    {
+      title: 'Predoc', url: 'https://www.nber.org/job-openings/1',
+      bookmarkedAt: '2026-12-23T02:09:59.389Z', sourceFolder: 'NBER',
+    },
+    {
+      title: 'RA (Summer 2026)', url: 'https://www.nber.org/job-openings/2',
+      bookmarkedAt: null, sourceFolder: 'NBER',
+    },
+    { title: 'Bookmarklet', url: null, bookmarkedAt: null, sourceFolder: 'NBER' },
+  ]);
+  assert.deepEqual(flattenAcademicFolder({ type: 'folder', name: 'NBER' }), []);
+  assert.deepEqual(flattenAcademicFolder(null), []);
 });
 
