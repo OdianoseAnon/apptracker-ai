@@ -206,7 +206,7 @@ export async function fetchJobPage(url, options = {})  // options: lookup, fetch
 - `parseJobPage` is pure and total: string in, plain object out, never a throw, never more than 1200 characters
   of page text in the response, never a raw HTML snippet.
 - `src/enrich/jobPageFetcher.js` is the only file in `src/` that calls `fetch` or `node:http(s)`; nothing else
-  may, including tests. The `PROMPT-v2.md` G3 line is narrowed to "no hit outside that file", not dropped.
+  may, including tests. The `promptV2.md` G3 line is narrowed to "no hit outside that file", not dropped.
 - The scrape route writes nothing, accepts no URL from the client, and never touches `source_board`,
   `source_board_url` or `source_board_manual`. `PATCH` stays the only writer, and `source_board_manual = 1`
   remains the rule that protects a manual board choice.
@@ -265,6 +265,6 @@ hallucinate.
 5. `npm test`: green, fully offline.
 
 ## Gate Impact
-`PROMPT-v2.md` G1's inventory and G3's fetch line both change once this lands: two new test files
+`promptV2.md` G1's inventory and G3's fetch line both change once this lands: two new test files
 (`jobParser.test.js`, `scrapeRoute.test.js`, suite 23 files) and one new module allowed to call `fetch`. The
 schema is untouched; `tests/persistence.test.js` does not change.

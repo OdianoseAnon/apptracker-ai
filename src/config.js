@@ -12,7 +12,7 @@
  * wins because it always reads the bridge's latest export:
  *
  * - `JOBTRACKER_ALERTS_URL`: the `https://script.google.com/macros/s/.../exec`
- *   address of the Apps Script web app (`doGet` in `docs/apps-script/Code.gs`).
+ *   address of the Apps Script web app (`doGet` in `docs/appsScript/Code.gs`).
  *   `JOBTRACKER_ALERTS_TOKEN`, when set, is sent along as `?token=` and must
  *   match `CONFIG.TOKEN` in the script.
  * - `JOBTRACKER_ALERTS_FILE`: a local path to an `apptracker-alerts.json` feed

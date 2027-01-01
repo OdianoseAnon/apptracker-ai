@@ -10,7 +10,7 @@ import { readBraveSnapshot } from '../src/import/braveSnapshot.js';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(HERE, '..');
 const GUARDED_SOURCE = path.join(REPO_ROOT, 'src', 'import', 'braveBookmarks.js');
-const FIXTURE_PATH = path.join(HERE, 'fixtures', 'bookmarks.sample.json');
+const FIXTURE_PATH = path.join(HERE, 'fixtures', 'bookmarksSample.json');
 const FOLDER = 'Bookmarks bar/jobs';
 
 const FORBIDDEN = [
@@ -120,7 +120,7 @@ test('the Gmail reader only ever sends read-only IMAP commands', () => {
 });
 
 test('the Apps Script bridge only reads Gmail: no label, mark-read, trash or send call', () => {
-  const source = fs.readFileSync(path.join(REPO_ROOT, 'docs', 'apps-script', 'Code.gs'), 'utf8');
+  const source = fs.readFileSync(path.join(REPO_ROOT, 'docs', 'appsScript', 'Code.gs'), 'utf8');
   const gmailCalls = [...source.matchAll(/\.(\w+)\(/g)].map((match) => match[1]);
   const forbidden = [
     'markRead', 'markUnread', 'moveToTrash', 'moveToArchive', 'moveToInbox', 'setLabel', 'addLabel',

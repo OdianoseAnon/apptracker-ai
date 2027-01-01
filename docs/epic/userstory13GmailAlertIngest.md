@@ -9,7 +9,7 @@ experience, contract length, OPT/CPT and sponsorship statements the alert states
 nothing I already track ever overwritten.
 
 > This story implements the Phase 3 prompt after the browser-storage pivot. It supersedes the *transport*
-> section of `docs/epic/userstory 10.md` (that story assumed SQLite, a migration step 6 and `data/alert-inbox`,
+> section of `docs/epic/userstory10.md` (that story assumed SQLite, a migration step 6 and `data/alert-inbox`,
 > and refused IMAP outright). Everything else in story 10 — zero credentials as the default, no page scraping —
 > still holds: the paste/`.eml` path needs no credentials at all, and the Gmail path is optional and read-only.
 

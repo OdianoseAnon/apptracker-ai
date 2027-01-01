@@ -18,7 +18,7 @@ posting survives the filter bar and no viable one is buried.
 - `node --test`
 
 ## What Already Exists (do not rebuild it)
-- **Schema version 4** (shipped: `docs/epic/EPIC.md`, `userstory 3.md`, `userstory 7.md`): `jobs` carries
+- **Schema version 4** (shipped: `docs/epic/epicOverview.md`, `userstory3.md`, `userstory7.md`): `jobs` carries
   `id, title, company, url, stage, location, salary, notes, source, bookmarked_at, applied_on, next_action_on,
   created_at, updated_at, source_board, work_mode, employment_type, seniority, min_years_exp, applicants_label,
   company_industry, company_stage, posted_at, sponsorship_status, is_favorite, is_hidden, source_board_url,

@@ -9,7 +9,7 @@ import { boardsFolderOf, findBoardsFolder, flattenBoards } from '../src/import/b
 import { findAcademicFolder, flattenAcademicFolder } from '../src/import/braveBookmarks.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const FIXTURE_PATH = path.join(HERE, 'fixtures', 'bookmarks.sample.json');
+const FIXTURE_PATH = path.join(HERE, 'fixtures', 'bookmarksSample.json');
 
 /** @returns {any} a fresh copy of the parsed fixture */
 function fixture() {

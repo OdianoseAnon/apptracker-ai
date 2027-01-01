@@ -10,8 +10,8 @@ import {
 } from '../public/storage.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const FIXTURE_PATH = path.join(HERE, 'fixtures', 'bookmarks.sample.json');
-const NBER_FIXTURE_PATH = path.join(HERE, 'fixtures', 'bookmarks.nber.sample.json');
+const FIXTURE_PATH = path.join(HERE, 'fixtures', 'bookmarksSample.json');
+const NBER_FIXTURE_PATH = path.join(HERE, 'fixtures', 'bookmarksNberSample.json');
 const FOLDER = 'Bookmarks bar/jobs';
 const NOW = '2026-01-02T03:04:05.000Z';
 

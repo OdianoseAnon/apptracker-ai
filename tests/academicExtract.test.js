@@ -23,8 +23,8 @@ import {
 import { parseJobPageText } from '../src/import/jobPageIngest.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const JI = fs.readFileSync(path.join(HERE, 'fixtures', 'nber', 'ji-predoc.txt'), 'utf8');
-const KOWALSKI = fs.readFileSync(path.join(HERE, 'fixtures', 'nber', 'kowalski-ra.txt'), 'utf8');
+const JI = fs.readFileSync(path.join(HERE, 'fixtures', 'nber', 'jiPredoc.txt'), 'utf8');
+const KOWALSKI = fs.readFileSync(path.join(HERE, 'fixtures', 'nber', 'kowalskiRa.txt'), 'utf8');
 const JI_URL = 'https://www.nber.org/sites/default/files/2026-11/Ji%20PreDoc%20Ad%202026%20%281%29.pdf';
 const KOWALSKI_URL = 'https://users.nber.org/~kowalski/Kowalski.Latest.RA.Posting.pdf';
 

@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { createServer } from '../src/server.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const FIXTURE_PATH = path.join(HERE, 'fixtures', 'bookmarks.sample.json');
+const FIXTURE_PATH = path.join(HERE, 'fixtures', 'bookmarksSample.json');
 const FOLDER = 'Bookmarks bar/jobs';
 
 /**

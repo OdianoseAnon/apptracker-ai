@@ -12,3 +12,6 @@ docs/phase4-decisions.md
 
 # Local prompt templates: same deal, this machine only.
 prompts/
+
+# Editor settings: per machine.
+.vscode/

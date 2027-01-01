@@ -5,8 +5,8 @@
 **Status:** Operational. This is the prompt that drives the v2 implementation.
 **How to use:**
 1. v1 plus User Stories 4 and 5 are already shipped and green (`docs/01`–`docs/05`, schema version 2,
-   91 tests in twelve files), and the epic files sit in `docs/epic/` (EPIC.md, userstory 1–7, this file, and
-   `PROMPT-us7.md` — the follow-up execution prompt for User Story 7, which is not part of this pass).
+   91 tests in twelve files), and the epic files sit in `docs/epic/` (epicOverview.md, userstory1–7, this file, and
+   `promptUs7.md` — the follow-up execution prompt for User Story 7, which is not part of this pass).
 2. Open Cline in the repository, in **Act** mode.
 3. Copy everything inside the fenced block in §2 into the chat and send it. It tells Cline to read the epic
    pack and the v1 docs itself.
@@ -33,22 +33,22 @@ with working, tested code.
 
 MISSION
 Implement v2 exactly as specified in these documents, in this reading order:
-  1. docs/epic/EPIC.md                        - what v2 adds, and the non-goals
-  2. docs/epic/userstory 1.md                 - UI and layout overhaul
-  3. docs/epic/userstory 2.md                 - local profile and deterministic match score
-  4. docs/epic/userstory 3.md                 - job metadata, filters and sorts
-     docs/epic/userstory 4.md, userstory 5.md  - ALREADY SHIPPED (dual theme, board attribution);
+  1. docs/epic/epicOverview.md                        - what v2 adds, and the non-goals
+  2. docs/epic/userstory1.md                 - UI and layout overhaul
+  3. docs/epic/userstory2.md                 - local profile and deterministic match score
+  4. docs/epic/userstory3.md                 - job metadata, filters and sorts
+     docs/epic/userstory4.md, userstory5.md  - ALREADY SHIPPED (dual theme, board attribution);
                                                  the baseline you inherit, not work left to do
-     docs/epic/userstory 6.md, userstory 7.md  - NOT part of this pass: two follow-up stories written
+     docs/epic/userstory6.md, userstory7.md  - NOT part of this pass: two follow-up stories written
                                                  later (Board/Salary/Sponsorship sorts and metadata
                                                  filters; manual board choice as migration step 4).
                                                  Read them for context only: nothing in this pass
                                                  implements them, and the step list ends at step 3
-  5. docs/01-user-stories-and-scope.md        - v1 scope, acceptance criteria, read-only rule
-  6. docs/02-architecture-and-data-model.md   - stack, paths, safety rules, v1 schema, v1 API
-  7. docs/03-ui-and-workflow-spec.md          - v1 screens and copy
-  8. docs/04-roadmap-and-future-hooks.md      - section 5 is the migration playbook you must follow
-  9. docs/05-cline-prompt-template.md         - C1-C15, still binding except where the D items below change them
+  5. docs/01UserStoriesAndScope.md        - v1 scope, acceptance criteria, read-only rule
+  6. docs/02ArchitectureAndDataModel.md   - stack, paths, safety rules, v1 schema, v1 API
+  7. docs/03UiAndWorkflowSpec.md          - v1 screens and copy
+  8. docs/04RoadmapAndFutureHooks.md      - section 5 is the migration playbook you must follow
+  9. docs/05ClinePromptTemplate.md         - C1-C15, still binding except where the D items below change them
 Read all of them, then read the existing src/, public/ and tests/ before writing any code.
 
 PRECEDENCE
@@ -75,17 +75,17 @@ D3  One migration file covers both stories: src/db/migrations/003_profile-and-jo
     version 3 -> the 003 file) - add the third step only, applying every step whose version is above
     PRAGMA user_version inside one transaction, and raising DB_VERSION_UNSUPPORTED for anything above
     the highest step. A brand-new database runs all three steps.
-D4  jobs gets the 11 new columns of userstory 3 and no more. location and salary ALREADY exist in v1:
+D4  jobs gets the 11 new columns of userstory3 and no more. location and salary ALREADY exist in v1:
     reuse them as the location and compensation text - never emit ALTER TABLE jobs ADD COLUMN location.
     is_favorite and is_hidden are INTEGER 0|1 in SQL and booleans in JSON. The v2 enum allowlists and
     labels live in src/domain/jobMeta.js (mirroring src/domain/stages.js): workMode, employmentType,
     seniority and sponsorship, one module, no hard-coded lists in SQL strings and none in public/app.js.
-D5  user_profile is the DDL of userstory 2 verbatim, singleton row id = 1, created by the 003 migration
+D5  user_profile is the DDL of userstory2 verbatim, singleton row id = 1, created by the 003 migration
     and seeded on the first GET /api/profile. Validation lives in src/repositories/profileRepository.js:
     urls http/https only, arrays of strings capped (20 items, 80 chars each), minSalaryUsd a non-negative
     integer or null, requiresSponsorship a boolean.
 D6  Endpoints: GET /api/profile and PATCH /api/profile only (no PUT). GET /api/jobs gains the params of
-    userstory 3: stage, q, sort, location, industry, workMode, employmentType, seniority, sponsorship,
+    userstory3: stage, q, sort, location, industry, workMode, employmentType, seniority, sponsorship,
     favoritesOnly, includeHidden, overdue. Each of the five enum params accepts one allowlisted value or
     a comma-separated list; any value outside the allowlist is 400 VALIDATION_ERROR; an unknown param
     name is ignored, as in v1. The default list hides is_hidden = 1.
@@ -147,7 +147,7 @@ PHASE 1 - Migration v3
   keep their location and salary values.
 
 PHASE 2 - Domain
-  Create src/domain/matchScore.js (weights, labels and reasons of userstory 2; skill overlap over title
+  Create src/domain/matchScore.js (weights, labels and reasons of userstory2; skill overlap over title
   and notes) and src/domain/jobMeta.js (D4, D8). Write tests/matchScore.test.js.
   Check: `node --test tests/matchScore.test.js` - all pass, scores are integers 0..100.
 
@@ -161,7 +161,7 @@ PHASE 3 - Profile and API
 
 PHASE 4 - User interface
   Rebuild public/index.html, public/styles.css and public/app.js to the 3-column shell, job card, filter
-  pills, right sidebar and views of userstory 1, keeping every v1 behaviour its Constraints list.
+  pills, right sidebar and views of userstory1, keeping every v1 behaviour its Constraints list.
   Check: `node --test` still passes (no regressions), then `node --check public/app.js`.
 
 PHASE 5 - Full gate
@@ -210,17 +210,17 @@ G5  Layout
     - src/ contains the files of docs/02 section 3 plus the shipped User Story 5 files
       (domain/boards.js, repositories/boardsRepository.js, http/routes/boards.js, db/migrations/002_boards.sql)
       plus only the new v2 files listed in D11
-    - tests/ contains the fifteen test files plus fixtures/bookmarks.sample.json
+    - tests/ contains the fifteen test files plus fixtures/bookmarksSample.json
     - no other new top-level files or folders beyond package.json, README.md, .gitignore, docs/, src/,
       public/, tests/ (data/ may exist locally and is git-ignored)
 
 G6  Docs untouched
-    docs/01-user-stories-and-scope.md, docs/02-architecture-and-data-model.md,
-    docs/03-ui-and-workflow-spec.md, docs/04-roadmap-and-future-hooks.md,
-    docs/05-cline-prompt-template.md, docs/epic/EPIC.md, docs/epic/userstory 1.md,
-    docs/epic/userstory 2.md, docs/epic/userstory 3.md, docs/epic/userstory 4.md,
-    docs/epic/userstory 5.md, docs/epic/userstory 6.md, docs/epic/userstory 7.md,
-    docs/epic/PROMPT-v2.md and docs/epic/PROMPT-us7.md are byte-for-byte unchanged.
+    docs/01UserStoriesAndScope.md, docs/02ArchitectureAndDataModel.md,
+    docs/03UiAndWorkflowSpec.md, docs/04RoadmapAndFutureHooks.md,
+    docs/05ClinePromptTemplate.md, docs/epic/epicOverview.md, docs/epic/userstory1.md,
+    docs/epic/userstory2.md, docs/epic/userstory3.md, docs/epic/userstory4.md,
+    docs/epic/userstory5.md, docs/epic/userstory6.md, docs/epic/userstory7.md,
+    docs/epic/promptV2.md and docs/epic/promptUs7.md are byte-for-byte unchanged.
 
 G7  Human smoke test (do NOT run it yourself - you must not touch the real Brave profile or a real
     database). State in your report that it is pending: start with a scratch JOBTRACKER_DB_PATH, confirm
@@ -234,16 +234,16 @@ FINAL REPORT (the last message of your run, in this order)
   2. Files created or changed, as a tree with one-line purposes.
   3. Phase checks: the command and the result summary for each of the seven phases.
   4. Gate: G1-G6 results, each as PASS/FAIL with the evidence line that proves it; G7 marked PENDING HUMAN.
-  5. Acceptance map: every bullet of userstory 1, 2 and 3 and every item D1-D12, each with the file and
+  5. Acceptance map: every bullet of userstory1, 2 and 3 and every item D1-D12, each with the file and
      test that satisfies it.
   6. Deviations and assumptions: at most five bullets, each saying which document was silent or
      contradictory and what smaller option you chose. "None" if there were none.
   7. Known limitations: at most five bullets, all of which must be things listed as non-goals in
-     docs/epic/EPIC.md. Anything else is a defect, not a limitation.
+     docs/epic/epicOverview.md. Anything else is a defect, not a limitation.
 
 STOP CONDITIONS
 - Do not ask questions between phases. Keep going until the gate passes.
-- If a requirement seems missing, choose the smallest interpretation consistent with EPIC.md and the
+- If a requirement seems missing, choose the smallest interpretation consistent with epicOverview.md and the
   DECIDED CONTRACT above, and record it under Deviations. Do not invent features, fields, routes or strings.
 - If a test fails, fix the implementation. Never change an assertion to match wrong behaviour (the two v1
   test files named in D11 are the only assertions you are expected to update, and only for the v2 shape
@@ -321,13 +321,13 @@ ones. `docs/epic/` was patched so the stories and the prompt now say the same th
 
 | # | Epic gap | Resolution now in the docs |
 |---|---|---|
-| 1 | `userstory 3` added `location` again | Reuse the v1 `location` column; the migration adds 11 columns, not 13 |
-| 2 | `userstory 3` added `salary_text` next to v1 `salary` | Reuse v1 `salary` as the compensation text; no second salary column |
-| 3 | `userstory 2` scored `description_tags`, which no table has | Skill overlap scores over `title` + `notes` |
-| 4 | `userstory 3` used `updated / match / newest / applied` | Keep the four v1 sort ids, add `match_desc` and `applied_desc`; `match` sorts in the route layer |
+| 1 | `userstory3` added `location` again | Reuse the v1 `location` column; the migration adds 11 columns, not 13 |
+| 2 | `userstory3` added `salary_text` next to v1 `salary` | Reuse v1 `salary` as the compensation text; no second salary column |
+| 3 | `userstory2` scored `description_tags`, which no table has | Skill overlap scores over `title` + `notes` |
+| 4 | `userstory3` used `updated / match / newest / applied` | Keep the four v1 sort ids, add `match_desc` and `applied_desc`; `match` sorts in the route layer |
 | 5 | `PUT` or `PATCH` for the profile | `PATCH /api/profile` only |
 | 6 | Where the migration SQL lives | `src/db/migrations/003_profile-and-job-metadata.sql` + the third step in the `migrate.js` step list (docs/04 §5) |
 | 7 | Who scores a job | The server; `match` ships on every job payload |
 | 8 | Param behind the `Industry` pill and the `Overdue Follow-ups` shortcut | `industry` (substring) and `overdue=1` |
-| 9 | Sponsorship labels for the three statuses not quoted | The four check lines in `userstory 1` |
+| 9 | Sponsorship labels for the three statuses not quoted | The four check lines in `userstory1` |
 | 10 | Filter-pill option lists | `GET /api/meta` gains `workModes`, `employmentTypes`, `seniorities`, `sponsorships` |

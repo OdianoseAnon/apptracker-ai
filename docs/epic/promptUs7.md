@@ -2,15 +2,15 @@
 
 ## 1. How to use this file
 
-**Status:** Operational. One story, one pass, one follow-up to `PROMPT-v2.md`.
+**Status:** Operational. One story, one pass, one follow-up to `promptV2.md`.
 **Precondition:** the v2 pass has landed — `PRAGMA user_version` is 3, `src/db/migrations/003_profile-and-job-metadata.sql`
 is the third step of the `STEPS` list in `src/db/migrate.js`, `user_profile` exists, `GET /api/meta` carries `stages`,
 `sorts` and the v2 filter lists, and `npm test` is green.
 
 **Run it after the v2 pass, not before.** `migrate()` applies every step whose `version` is greater than
 `PRAGMA user_version` and never checks the list for gaps, so a step 4 on a version-2 database would open and migrate
-without failing. The step list would then read 1, 2, 4 — and User Story 3, which `docs/epic/userstory 3.md`,
-`PROMPT-v2.md` (D3, D4, D11, G1, G7) and `PROMPT-v2.md` §3 all call `003_profile-and-job-metadata.sql` at version 3,
+without failing. The step list would then read 1, 2, 4 — and User Story 3, which `docs/epic/userstory3.md`,
+`promptV2.md` (D3, D4, D11, G1, G7) and `promptV2.md` §3 all call `003_profile-and-job-metadata.sql` at version 3,
 would have to be renumbered to `005` at version 5. That means editing documents the v2 gate freezes. Shipping v2 first
 costs one pass and keeps every document true.
 
@@ -20,7 +20,7 @@ costs one pass and keeps every document true.
 3. Copy everything inside the fenced block in §2 into the chat and send it.
 4. When Cline reports done, run §3 yourself. Accept only when H1–H7 pass.
 
-`docs/epic/userstory 7.md` is the specification. This file adds only the execution order, the decided contract and the
+`docs/epic/userstory7.md` is the specification. This file adds only the execution order, the decided contract and the
 scope fence.
 
 ---
@@ -37,12 +37,12 @@ tested and green. You work in one pass, without asking for confirmation between 
 tested code. You implement this one story and nothing else you happen to notice.
 
 MISSION
-Implement `docs/epic/userstory 7.md` exactly, in this reading order:
-  1. docs/epic/userstory 7.md          - the specification. Read every line: "What Already Exists (do not rebuild
+Implement `docs/epic/userstory7.md` exactly, in this reading order:
+  1. docs/epic/userstory7.md          - the specification. Read every line: "What Already Exists (do not rebuild
                                          it)", "Intended Architecture", "Intended Use Case", "Constraints",
                                          "Suggested Tests"
-  2. docs/epic/EPIC.md                 - in-scope item 7, and the Non-Goals (they are still out of scope)
-  3. docs/05-cline-prompt-template.md  - section 2, C1-C15, still binding
+  2. docs/epic/epicOverview.md                 - in-scope item 7, and the Non-Goals (they are still out of scope)
+  3. docs/05ClinePromptTemplate.md  - section 2, C1-C15, still binding
   4. The code you are about to change: src/domain/boards.js, src/db/migrate.js,
      src/repositories/jobsRepository.js, src/repositories/boardsRepository.js, src/http/routes/meta.js,
      src/http/routes/jobs.js, src/import/importJobs.js, public/app.js, public/styles.css
@@ -51,7 +51,7 @@ Read all of that before you write any code. Every helper you need already exists
 one with a different name.
 
 PRECEDENCE
-`docs/epic/userstory 7.md` decides the new behaviour. Where it is silent, choose the smaller, stricter option and
+`docs/epic/userstory7.md` decides the new behaviour. Where it is silent, choose the smaller, stricter option and
 record it under Deviations. Safety is never relaxed: the read-only Brave promise, "no outbound network" and "no AI"
 are absolute. Never invent a fourth board field, a second endpoint or a new table.
 
@@ -321,15 +321,15 @@ FINAL REPORT (the last message of your run, in this order)
   2. Files created or changed, as a tree with one-line purposes.
   3. Phase checks: the command and the result summary for each of the seven phases.
   4. Gate: H1-H6 results, each as PASS/FAIL with the evidence line that proves it; H7 marked PENDING HUMAN.
-  5. Acceptance map: every bullet of userstory 7 ("What Already Exists", "Intended Architecture", "Constraints") and
+  5. Acceptance map: every bullet of userstory7 ("What Already Exists", "Intended Architecture", "Constraints") and
      every item S1-S13, each with the file and the test that satisfies it.
   6. Deviations and assumptions: at most five bullets, each naming the document that was silent and the smaller
      option you chose. "None" if there were none.
-  7. Known limitations: at most five bullets, all of which must be things listed as non-goals in docs/epic/EPIC.md.
+  7. Known limitations: at most five bullets, all of which must be things listed as non-goals in docs/epic/epicOverview.md.
 
 STOP CONDITIONS
 - Do not ask questions between phases. Keep going until the gate passes.
-- If a requirement seems missing, choose the smallest interpretation consistent with userstory 7 and this contract,
+- If a requirement seems missing, choose the smallest interpretation consistent with userstory7 and this contract,
   and record it under Deviations. Do not invent features, fields, routes or strings.
 - If a test fails, fix the implementation. The only assertions you are expected to change are the ones named in S12,
   and only for the reason given there. Never delete a test to make the suite pass.
@@ -354,7 +354,7 @@ $root    = 'C:\Users\YMMSW\OneDrive\Documents\Programming files\Projects\AppTrac
 $scratch = Join-Path $env:TEMP 'jt-us7-smoke'
 Remove-Item -Recurse -Force $scratch -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Path $scratch | Out-Null
-Copy-Item -LiteralPath (Join-Path $root 'tests\fixtures\bookmarks.sample.json') `
+Copy-Item -LiteralPath (Join-Path $root 'tests\fixtures\bookmarksSample.json') `
           -Destination (Join-Path $scratch 'bookmarks.json')
 
 $env:JOBTRACKER_DB_PATH        = Join-Path $scratch 'jobs.db'
@@ -426,7 +426,7 @@ and `sourceBoardManual false`.
 
 ## 4. What the DECIDED CONTRACT resolves
 
-`docs/epic/userstory 7.md` is self-consistent; it just leaves the seams to the implementer. `S1`–`S13` pin them:
+`docs/epic/userstory7.md` is self-consistent; it just leaves the seams to the implementer. `S1`–`S13` pin them:
 
 | # | Seam | What the contract fixes |
 |---|---|---|
