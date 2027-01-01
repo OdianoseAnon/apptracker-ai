@@ -150,6 +150,23 @@ test('index.html carries the view toggle, the new filters and the table shell', 
   );
 });
 
+test('the tab icon is a static SVG that paints the light theme accent', () => {
+  const html = fs.readFileSync(path.join(HERE, '..', 'public', 'index.html'), 'utf8');
+  assert.ok(
+    html.includes('<link rel="icon" type="image/svg+xml" href="/favicon.svg">'),
+    'index.html must declare the icon so the browser never asks for a missing /favicon.ico',
+  );
+
+  const svg = fs.readFileSync(path.join(HERE, '..', 'public', 'favicon.svg'), 'utf8');
+  assert.match(svg, /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" viewBox="0 0 32 32" width="32" height="32">/,
+    'the icon must carry its own namespace and a square viewBox');
+  assert.match(svg, /fill="#1f5e5b"/, 'the tile uses the light theme --accent');
+  assert.match(svg, /fill="#164644"/, 'the header band uses the light theme --accent-hover');
+  for (const token of ['<script', 'onload', 'onclick', '<style', 'href="http', 'url(', '<image', '<foreignObject']) {
+    assert.equal(svg.includes(token), false, `the icon must stay a static drawing, found "${token}"`);
+  }
+});
+
 test('Table mode takes the full viewport and the splitter belongs to Cards mode', () => {
   assert.match(CSS, /\.layout\[data-view="table"\] \{\s*grid-template-columns: minmax\(0, 1fr\);\s*\}/);
   assert.match(CSS, /\.layout\[data-view="table"\] \.splitter \{\s*display: none;\s*\}/);

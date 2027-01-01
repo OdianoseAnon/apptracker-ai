@@ -132,6 +132,32 @@ test('the page, its modules and the shared rule modules are served with the righ
   });
 });
 
+test('the tab icon is served as an SVG and the page names it in the head', async () => {
+  await withServer(async (base) => {
+    const page = await (await fetch(`${base}/`)).text();
+    assert.ok(
+      page.includes('<link rel="icon" type="image/svg+xml" href="/favicon.svg">'),
+      'the page must declare the icon so the browser never falls back to /favicon.ico',
+    );
+    assert.ok(
+      page.indexOf('<link rel="icon"') < page.indexOf('</head>'),
+      'the icon link belongs in the head',
+    );
+
+    const icon = await fetch(`${base}/favicon.svg`);
+    assert.equal(icon.status, 200);
+    assert.equal(icon.headers.get('content-type'), 'image/svg+xml');
+    assert.equal(icon.headers.get('x-content-type-options'), 'nosniff');
+    const svg = await icon.text();
+    assert.match(svg, /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" viewBox="0 0 32 32"/);
+    assert.equal(svg.trimEnd().endsWith('</svg>'), true, 'the icon must be a complete document');
+
+    const ico = await fetch(`${base}/favicon.ico`);
+    assert.equal(ico.status, 404, 'only the declared SVG is served: the head link keeps the .ico request away');
+    await ico.arrayBuffer();
+  });
+});
+
 test('anything outside the whitelist is a plain 404, traversal included', async () => {
   await withServer(async (base) => {
     for (const url of [
